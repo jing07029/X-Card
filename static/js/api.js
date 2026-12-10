@@ -120,7 +120,12 @@ export function el(tag, attrs = {}, ...children) {
 export const button = (text, handler, className = 'btn', attrs = {}) => el('button',{type:'button',class:className,onclick:handler,...attrs},text);
 export const badge = (text, className = '') => el('span',{class:'badge ' + className},text);
 export const field = (label, input, hint) => el('label',{class:'field'},el('span',{},label),input,hint && el('small',{},hint));
-export function select(options, value, onchange, attrs = {}) { return el('select',{...attrs,onchange},options.map(item => {const [v,t] = Array.isArray(item) ? item : [item,item]; return el('option',{value:v,selected:String(v) === String(value)},t);})); }
+export function select(options, value, onchange, attrs = {}) {
+  const node = el('select',{...attrs,onchange},options.map(item => {const [v,t] = Array.isArray(item) ? item : [item,item]; return el('option',{value:v,selected:String(v) === String(value)},t);}));
+  if (options.some(item => String(Array.isArray(item) ? item[0] : item) === String(value))) node.value = String(value);
+  else if (options.length) node.value = String(Array.isArray(options[0]) ? options[0][0] : options[0]);
+  return node;
+}
 export const title = (eyebrow, heading, description) => el('div',{class:'page-heading'},el('div',{class:'eyebrow'},eyebrow),el('h1',{},heading),el('p',{},description));
 export function downloadJSON(data, name) { const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})); const a = el('a',{href:url,download:name}); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000); }
 export async function copy(text) { if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text); const input = el('textarea',{value:text,class:'copy-buffer'}); document.body.append(input); input.select(); const ok = document.execCommand('copy'); input.remove(); if (!ok) throw new Error('复制失败，请手动选择并复制'); }

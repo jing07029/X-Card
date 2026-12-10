@@ -7,7 +7,7 @@ const CONNECTIONS = {connected:'已连接',connecting:'正在连接',reconnectin
 export class TableView {
   constructor(root,app) {
     this.root = root; this.app = app; this.selected = new Set(); this.rooms = []; this.urls = []; this.chat = new Map(); this.chatDraft = ''; this.events = []; this.showOtherFaces = true; this.drawerOpen = false; this.drawerTab = 'chat'; this.entry = {joinCode:new URLSearchParams(location.search).get('room')?.toUpperCase() || '',createCode:'',ruleId:'doudizhu'};
-    app.addEventListener('change',event=>{if(event.detail.some(k=>['room','packs','rules','session','connection','savedSession'].includes(k))) this.render();});
+    app.addEventListener('change',event=>{if(event.detail.some(k=>['room','packs','packId','rules','session','connection','savedSession'].includes(k))) this.render();});
     app.addEventListener('room-message',event=>{
       const m = event.detail;
       if(m.type === 'hint') { this.selected = new Set(m.card_ids); this.updateSelection(); app.toast(m.card_ids.length ? '已选中推荐出牌，可直接打出' : '暂无可压过的牌，请选择过牌'); }
@@ -34,6 +34,8 @@ export class TableView {
     const active = document.activeElement; const focusKey = this.root.contains(active) ? active.dataset.focus : null; const selection = focusKey && typeof active.selectionStart === 'number' ? [active.selectionStart,active.selectionEnd] : null;
     const oldHandScroll = this.root.querySelector('.hand-scroll')?.scrollLeft || 0;
     const state = this.app.state.room;
+    const prevScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    const sameRoomAndPhase = this.roomCode === state?.room_code && this.prevPhase === state?.phase;
     if(this.roomCode !== state?.room_code) {this.selected.clear(); this.chat.clear(); this.events = []; this.chatDraft = ''; this.roomCode = state?.room_code; this.round = null;}
     if(state) {
       const round = {phase:state.phase,deals:state.action_log.filter(action=>action.action === 'deal').length,actions:state.action_log.length};
@@ -41,6 +43,8 @@ export class TableView {
       this.round = round;
       for(const m of state.chat_history) this.chat.set(m.id,m); this.trimChat(); const mine = state.players.find(p=>p.player_id === this.app.state.session?.playerId); const ids = new Set(mine?.hand?.map(c=>c.id)); this.selected = new Set([...this.selected].filter(id=>ids.has(id))); }
     this.root.replaceChildren(state ? this.renderRoom(state) : this.renderEntry());
+    if(sameRoomAndPhase && typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo({top:prevScrollY,behavior:'instant'});
+    this.prevPhase = state?.phase;
     if(focusKey) {const target = [...this.root.querySelectorAll('[data-focus]')].find(n=>n.dataset.focus === focusKey); if(target) {target.focus({preventScroll:true}); if(selection) target.setSelectionRange?.(...selection);} }
     const hand = this.root.querySelector('.hand-scroll'); if(hand) hand.scrollLeft = oldHandScroll;
     const chat = this.root.querySelector('.chat-messages'); if(chat) chat.scrollTop = chat.scrollHeight;
