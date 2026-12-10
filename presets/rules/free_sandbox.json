@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "id": "free_sandbox",
+  "name": "自由桌游沙盒（人工摸牌 + 人工判定）",
+  "description": "2至4人自由桌面，0张起手、人工摸牌，不限制出牌牌型和回合。表决时除被表决者外全员同意即获胜或淘汰；淘汰后仍可参与其他人的表决。",
+  "author": "Official",
+  "tags": ["沙盒", "人工摸牌", "人工判定"],
+  "min_players": 2,
+  "max_players": 4,
+  "deck_count": 1,
+  "include_jokers": true,
+  "dealing": {"mode": "manual_draw", "allow_manual_draw": true, "initial_hand_size": 0, "draw_limit_per_turn": null, "allow_draw_anytime": true, "reshuffle_discard_when_empty": true},
+  "bidding": {"enabled": false},
+  "judging": {
+    "mode": "manual_judge", "allowed_patterns": ["any"],
+    "reveal_hands_on_finish": false,
+    "win_condition": "manual_vote", "manual_vote_verdicts": ["win", "eliminate"],
+    "manual_turn_free_play": true, "turn_enforced": false
+  }
+}

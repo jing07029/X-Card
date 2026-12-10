@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "id": "run_fast",
+  "name": "极速跑得快",
+  "description": "2至4人，每人13张起手，余牌留在摸牌堆。支持单张、对子、三张、三带一、三带二、顺子、连对、炸弹与王炸；先出完手牌获胜。",
+  "author": "Official",
+  "tags": ["跑得快", "竞速"],
+  "min_players": 2,
+  "max_players": 4,
+  "deck_count": 1,
+  "include_jokers": true,
+  "dealing": {"mode": "auto_deal", "initial_hand_size": 13, "bottom_cards_count": 0},
+  "bidding": {"enabled": false},
+  "judging": {
+    "mode": "auto_judge",
+    "reveal_hands_on_finish": true,
+    "allowed_patterns": ["single", "pair", "triple", "triple_single", "triple_pair", "straight", "double_straight", "bomb", "rocket"],
+    "win_condition": "empty_hand"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "id": "doudizhu",
+  "name": "经典斗地主",
+  "description": "三人54张牌，17张起手与3张底牌。叫分抢地主，地主对农民，阵营任意一人先出完即获胜；炸弹与王炸翻倍。",
+  "author": "Official",
+  "tags": ["经典", "斗地主", "阵营"],
+  "min_players": 3,
+  "max_players": 3,
+  "deck_count": 1,
+  "include_jokers": true,
+  "rank_order": ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A", "2", "SJ", "BJ"],
+  "dealing": {"mode": "auto_deal", "allow_manual_draw": false, "initial_hand_size": 17, "bottom_cards_count": 3},
+  "bidding": {"enabled": true, "max_score": 3, "give_bottom_cards_to_winner": true, "winner_leads_first": true},
+  "judging": {
+    "mode": "auto_judge",
+    "reveal_hands_on_finish": true,
+    "allowed_patterns": ["single", "pair", "triple", "triple_single", "triple_pair", "straight", "double_straight", "airplane", "airplane_single", "airplane_pair", "four_two_single", "four_two_pair", "bomb", "rocket"],
+    "straight_min_length": 5,
+    "double_straight_min_pairs": 3,
+    "straight_max_kind": "A",
+    "win_condition": "team_empty_hand"
+  }
+}
