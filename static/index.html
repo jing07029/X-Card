@@ -19,13 +19,15 @@
     <a class="brand" href="#table" aria-label="X-Card 首页"><span class="brand-mark">♠</span><span>X<span class="gold">·</span>CARD<small>THE OPEN TABLE</small></span></a>
     <nav class="main-nav" aria-label="主导航">
       <a href="#table" data-tab="table">联机牌桌</a><a href="#studio" data-tab="studio">卡面工坊</a><a href="#editor" data-tab="editor">规则工坊</a><a href="#community" data-tab="community">规则社区</a>
+      <a href="#profile" data-tab="profile">个人主页</a>
     </nav>
-    <div class="header-status"><button id="room-pill" class="room-pill" hidden></button><span id="nickname-indicator" class="nickname-indicator">访客</span></div>
+    <div class="header-status"><button id="room-pill" class="room-pill" hidden></button><a id="nickname-indicator" class="nickname-indicator user-profile-pill" href="#profile" aria-label="打开个人主页">访客</a></div>
   </header>
   <main id="main-content" tabindex="-1">
     <section id="view-table" aria-label="联机牌桌"></section>
     <section id="view-studio" aria-label="卡面工坊" hidden></section>
     <section id="view-editor" aria-label="规则工坊" hidden></section>
+    <section id="view-profile" aria-label="个人主页" hidden></section>
     <section id="view-community" aria-label="规则社区" hidden></section>
   </main>
   <footer class="app-footer"><span>♠ ♥ ♣ ♦</span> X-CARD <span>同一张牌桌，无限种玩法。</span><span class="footer-note">本地相聚 · 自由开局</span></footer>

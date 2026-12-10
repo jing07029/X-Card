@@ -146,7 +146,7 @@ def test_frontend_static_modules(tmp_path):
             paths = ["/", "/manifest.json", "/css/styles.css", *[
                 f"/js/{name}.js" for name in (
                     "main", "api", "card-renderer", "table-view", "card-studio",
-                    "rule-editor", "community-view")]]
+                    "rule-editor", "community-view", "pattern-matcher", "profile-view")]]
             for path in paths:
                 async with client.get(path) as response:
                     assert response.status == 200, path

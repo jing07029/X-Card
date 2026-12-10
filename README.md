@@ -12,6 +12,11 @@ A customizable multiplayer card platform for localhost and LAN play. All three p
 - **自由自定义规则**：独立组合「自动发牌 / 人工摸牌」×「自动判定 / 人工判定」，通过可视化编辑器或 JSON 调整规则。人工判定提供**表决键：除被表决者外全员同意即获胜 / 淘汰**；任一人反对即否决。预置**经典斗地主**（3 人、叫分、地主 / 农民阵营）、**自由桌游沙盒**（人工摸牌 + 人工判定）和**极速跑得快**（自动发牌 + 自动判定）。
 - **规则社区**：在当前服务器上校验、发布、搜索筛选、点赞、下载 JSON、改编规则，并一键开房。
 - **至多 4 人局域网 / 本机联机**：按规则支持 2–4 人，输入同一房间号加入；支持断线重连、聊天和私有手牌防作弊隔离。服务器只向玩家发送其有权查看的手牌，公开亮牌和结束时展示按规则处理。
+- **滑选牌与智能识别**：横向拖动即可连续选牌，快速拖出手牌边界也会覆盖完整范围；智能拖选能从扫过的牌中提取顺子、连对等合法牌型，并优先寻找能压过桌面的组合。实时牌型预览 pill 显示合法性、牌型与当前能否出牌。手牌区可随时切换「滑选牌 / 滚动手牌」，也提供左右快速滚动按钮及拖选时的边缘自动滚动；人工判定模式保留原始选择。
+- **倒计时与回合聚光灯**：Rule Editor 可编辑出牌 / 叫分倒计时及超时处理，JSON 输入保留原文与光标，点击「格式化 JSON」才主动排版。官方预设固定为 `doudizhu` 叫分 **15 秒** / 出牌 **25 秒**、`run_fast` 出牌 **20 秒**、`free_sandbox` **不限时**；导入或改编模板后可解锁编辑。回合聚光灯、圆环倒计时与进度条清楚标出当前行动者，并按服务器时钟校准。
+- **个人主页（Player Home）**：自定义头像自动居中裁剪为 **256×256 WebP**，支持 6 款扑克牌预设头像、简介、称号和常用卡面包。自动累计对局 / 胜场 / 胜率，展示最近 **20 场**战绩及发布规则数；点击对手头像或昵称即可查看个人名片。浏览器持有 `X-Profile-Token` 身份凭证，`localStorage` 仅用于可选持久化，禁用存储时本页会话仍可使用；关闭页面后未持久化的身份可能无法找回。凭证失效时主页提供「重置并重建本机牌桌档案」：创建全新身份，**不继承旧档案战绩 / 统计，保留当前房间凭证**。头像或战绩刷新、保存失败均保留未保存的表单草稿，可点击「还原修改」恢复。
+- **全球 / 异地联机**：支持 `--tunnel auto|cloudflared|localhost.run`、`--public-url` 与 `--trust-proxy`，显示隧道启动 / 运行 / 失败状态、提供方及错误；启动期间自动刷新，复制邀请链接前再次获取最新信息，优先使用 `public_url`。自动过滤 Clash/TUN **`198.18.0.0/15`** 和 APIPA **`169.254.0.0/16`** 虚拟网卡地址，同时单列 Tailscale / ZeroTier 异地组网 URL。
+- **3D 实体纸牌**：升级立体厚度、阴影与亚麻纹理（linen finish），所有 **15 种牌面**的角标点数、花色与大小王标识均保留无遮挡区域；出牌动画预留边缘空间，保护卡角与阴影。
 - **未来安卓端扩展**：清晰的 `/api/v1` REST + `/ws/rooms/{room_code}` WebSocket JSON 协议，详见 [`ARCHITECTURE.md`](ARCHITECTURE.md)。当前可直接使用电脑或手机浏览器游玩。
 
 ### English
@@ -20,6 +25,11 @@ A customizable multiplayer card platform for localhost and LAN play. All three p
 - **Flexible rules**: independently combine automatic dealing / manual drawing with automatic / manual judging using the visual editor or JSON. In manual judging, the **Vote button awards a win or eliminates the target only when every other seated player agrees**; any disagreement rejects the vote. Presets include **Classic Dou Dizhu** (3 players, bidding and teams), **Free Tabletop Sandbox** (manual draw + manual judge), and **Run Fast** (auto deal + auto judge).
 - **Rule community**: validate, publish, search, filter, like, download JSON, fork rules and create a room in one click on your server.
 - **Localhost / LAN multiplayer for up to 4 players**: rules support 2–4 players joining the same room code, with reconnection, chat and private-hand isolation. The server sends only authorized hand information; explicit reveals and end-of-round visibility follow the rules.
+- **Drag selection and smart pattern recognition**: sweep across cards to select a complete range, including fast releases outside the hand. Smart selection extracts legal straights, consecutive pairs and other patterns, preferring a winning response to the table. A live pattern preview pill reports validity and whether the selection can be played. Switch between drag selection and hand scrolling at any time; left/right quick-scroll buttons and automatic edge scrolling remain available during selection. Manual judging preserves the swept cards exactly.
+- **Editable timers and turn spotlight**: Rule Editor exposes turn / bid countdowns and timeout behavior. Raw JSON retains its text and caret while typing; use “格式化 JSON” to format explicitly. Official presets fix `doudizhu` at **15s bidding / 25s turns**, `run_fast` at **20s turns**, and `free_sandbox` at **unlimited**. Imported or forked templates unlock timer editing. A turn spotlight, circular countdown ring and progress bar identify the active player using the server clock.
+- **Player Home (个人主页)**: upload an avatar automatically cropped to **256×256 WebP**, choose among **6 poker presets**, and edit a bio, title and favorite pack. Automatic match statistics include games, wins, win rate and the most recent **20 matches**, alongside published-rule counts. Click an opponent's avatar or nickname for their profile card. The browser holds the `X-Profile-Token` identity; `localStorage` provides optional persistence, with an in-memory fallback when storage is blocked. An unpersisted identity may be lost when the page closes. Authentication failures expose a one-click identity reset: it creates a **new identity without transferring the old statistics**, while **preserving active room credentials**. Unsaved form edits survive avatar/stat refreshes and failed saves; “还原修改” restores saved values.
+- **Global / remote access**: use `--tunnel auto|cloudflared|localhost.run`, `--public-url` and `--trust-proxy`. The network panel displays live tunnel startup, running and failure states, provider and actionable errors. It polls during startup and refreshes before copying an invite, preferring `public_url`. Clash/TUN **`198.18.0.0/15`** and APIPA **`169.254.0.0/16`** virtual interfaces are filtered automatically; Tailscale / ZeroTier mesh URLs are listed separately.
+- **3D physical playing cards**: depth, shadows and linen-finish surfaces give cards a physical appearance. Protected corner indices, suits and joker labels remain unobstructed across all **15 card kinds**, and entry animations reserve space for card corners and shadows.
 - **Ready for future Android clients**: documented `/api/v1` REST and `/ws/rooms/{room_code}` WebSocket JSON protocols in [`ARCHITECTURE.md`](ARCHITECTURE.md). Desktop and phone browsers are supported today.
 
 ## 快速开始 / Quick start
@@ -49,6 +59,25 @@ python run.py --host 0.0.0.0 --port 8080
 
 **LAN play**: connect devices to the same LAN and allow Python through the system firewall on the private network. Start one server, create a room, and share its printed LAN URL (for example `http://192.168.1.10:8000`) and room code. Other players open that URL and enter the same code. Use the configured port in the shared URL.
 
+**公网 / 异地联机 / Global and remote play**:
+
+```sh
+# 自动选择 cloudflared 或 localhost.run / Automatically choose a tunnel provider
+python run.py --tunnel auto
+python run.py --tunnel cloudflared
+python run.py --tunnel localhost.run
+
+# 使用自己的公网域名 / Use your public origin
+python run.py --public-url https://cards.example.com
+
+# 位于可信反向代理之后时 / When behind a trusted reverse proxy
+python run.py --public-url https://cards.example.com --trust-proxy
+```
+
+等待网络面板显示「公网隧道运行中」后，复制大厅邀请链接发给朋友；启动失败时面板会显示原因。`cloudflared` 模式需要可用的 cloudflared 程序，`localhost.run` 使用 SSH。也可共享面板列出的 Tailscale / ZeroTier 地址，参与者需加入同一个异地组网。仅在由你控制并过滤转发请求头的反向代理后启用 `--trust-proxy`。
+
+Wait for “公网隧道运行中” in the network panel, then share the lobby invitation link. Startup failures show their cause. The `cloudflared` provider requires the cloudflared executable; `localhost.run` uses SSH. Alternatively, share a listed Tailscale / ZeroTier address with players on the same mesh network. Enable `--trust-proxy` only behind a reverse proxy you control that filters forwarded headers.
+
 运行时会在 `data/` 保存 SQLite 数据库和上传牌面；规则与牌面持久化，活动房间保存在内存中，重启服务器后需重新开房。
 
 Runtime storage is created under `data/` for SQLite and uploaded artwork. Rules and face packs persist; active rooms are held in memory and must be recreated after a server restart.
@@ -60,9 +89,9 @@ python -m pytest -v
 node scripts/test-frontend.mjs
 ```
 
-Python 测试覆盖牌组、牌型、规则引擎、存储、媒体、HTTP / WebSocket 与前端接口回归；配置将警告视为错误。前端回归脚本需要 Node.js，无需 npm 安装依赖。
+Python 测试覆盖牌组、牌型、规则引擎、存储、媒体、HTTP / WebSocket 与前端接口回归；配置将警告视为错误。前端回归脚本需要 Node.js，无需 npm 安装依赖，包含 14 种牌型、`canBeat`、20 / 54 / 108 张智能拖选的低于 20ms 性能断言、越界拖选与滚动、头像白名单、内存身份凭证及认证恢复、草稿与异步顺序、服务器时钟和定时器清理、原始 JSON 保留以及实时隧道邀请链接。
 
-Python tests cover cards, patterns, the engine, storage, media, HTTP / WebSocket and frontend API regressions; warnings are treated as errors. The frontend regression script requires Node.js and has no npm dependencies.
+Python tests cover cards, patterns, the engine, storage, media, HTTP / WebSocket and frontend API regressions; warnings are treated as errors. The dependency-free Node.js frontend suite covers all 14 patterns, `canBeat`, smart sweeps of 20 / 54 / 108 cards with a sub-20ms budget, out-of-bounds dragging and scrolling, avatar allowlists, in-memory identity and auth recovery, drafts and asynchronous ordering, server-clock countdown and ticker cleanup, raw JSON preservation, and live tunnel invitation links.
 
 ## 仓库结构 / Repository structure
 
@@ -73,7 +102,7 @@ Python tests cover cards, patterns, the engine, storage, media, HTTP / WebSocket
 | `xcard/storage/` | SQLite 社区、套装与图片处理 / SQLite community, face packs and image processing |
 | `xcard/server/` | REST、WebSocket、房间与私有快照 / REST, WebSocket, rooms and private snapshots |
 | `presets/rules/` | 三套内置规则 JSON / Three bundled rule presets |
-| `static/` | 无构建网页客户端：牌桌、牌面工作室、规则编辑器、社区 / Zero-build web client: table, studio, rule editor and community |
+| `static/` | 无构建网页客户端：牌桌、牌面工作室、规则编辑器、社区、个人主页 / Zero-build web client: table, studio, rule editor, community and Player Home |
 | `static/assets/base_deck/` | 15 种基础牌面与牌背 SVG / 15 base face kinds and card-back SVGs |
 | `scripts/` | 基础牌组生成器与前端回归检查 / Base deck generator and frontend regression checks |
 | `tests/` | Python 自动化测试 / Python automated tests |

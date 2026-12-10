@@ -1,4 +1,4 @@
-import {api,el,button,badge,field,select,title,modal} from './api.js';
+import {api,store,el,button,badge,field,select,title,modal} from './api.js';
 import {KINDS,renderCard,previewCard} from './card-renderer.js';
 export class CardStudio {
   constructor(root,app) {this.root=root;this.app=app;this.packId=app.state.packId;this.kind='A';this.guides=false;this.pending=0;this.uploadQueue=Promise.resolve();app.addEventListener('change',e=>{if(e.detail.some(k=>['packs','kinds','packId'].includes(k))) {if(!app.state.packs.some(p=>p.id===this.packId)) this.packId='base';this.render();}});this.render();}
@@ -8,7 +8,7 @@ export class CardStudio {
       const name=el('input',{required:true,maxLength:80,placeholder:'例如：我的森林牌组',value:'我的自定义卡面包'});
       const author=el('input',{required:true,maxLength:80,value:this.app.state.nickname||'Anonymous'});
       let result=null;
-      const dialog=modal('新建我的自定义卡面包',el('p',{class:'muted'},'可以只替换喜欢的牌面，其余自动使用经典皇家牌面。'),el('form',{onsubmit:e=>{e.preventDefault();this.app.run(async()=>{const pack=await api.createPack({name:name.value.trim(),author:author.value.trim()});this.packId=pack.id;await this.app.loadPacks();result=pack;dialog.close();this.app.toast('卡面包已创建，开始你的创作。');},e.submitter);}},field('卡面包名称',name),field('作者',author),el('button',{type:'submit',class:'btn btn-gold btn-wide'},'创建卡面包')));
+      const dialog=modal('新建我的自定义卡面包',el('p',{class:'muted'},'可以只替换喜欢的牌面，其余自动使用经典皇家牌面。'),el('form',{onsubmit:e=>{e.preventDefault();this.app.run(async()=>{const pack=await api.createPack({name:name.value.trim(),author:author.value.trim()});store.addPersonalPack(pack.id);this.packId=pack.id;await this.app.loadPacks();result=pack;dialog.close();this.app.toast('卡面包已创建，开始你的创作。');},e.submitter);}},field('卡面包名称',name),field('作者',author),el('button',{type:'submit',class:'btn btn-gold btn-wide'},'创建卡面包')));
       dialog.addEventListener('close',()=>resolve(result));name.select();
     });
   }

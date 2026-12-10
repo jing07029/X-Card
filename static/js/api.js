@@ -3,9 +3,9 @@ const PREFIX = '/api/v1';
 export class ApiError extends Error {
   constructor(data, status) { super(data.error || data.message || '请求失败'); this.name = 'ApiError'; this.status = status; this.code = data.code; this.errors = data.errors || []; }
 }
-export async function request(path, {method = 'GET', body, signal} = {}) {
+export async function request(path, {method = 'GET', body, signal, headers = {}} = {}) {
   const multipart = body instanceof FormData;
-  const response = await fetch(PREFIX + path, {method, signal, cache: 'no-store', headers: body && !multipart ? {'Content-Type':'application/json'} : {}, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body)});
+  const response = await fetch(PREFIX + path, {method, signal, cache: 'no-store', headers: {...(body && !multipart ? {'Content-Type':'application/json'} : {}),...headers}, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body)});
   const data = await response.json().catch(() => ({error: '服务器响应格式错误', code: 'invalid_response'}));
   if (!response.ok) throw new ApiError(data, response.status);
   return data;
@@ -13,7 +13,14 @@ export async function request(path, {method = 'GET', body, signal} = {}) {
 const id = encodeURIComponent;
 const post = (path, body) => request(path, {method:'POST', body});
 const del = path => request(path, {method:'DELETE'});
+const profileHeaders = token => token ? {'X-Profile-Token':token} : {};
+const profilePost = (path, body, token) => request(path,{method:'POST',body,headers:profileHeaders(token)});
 export const api = {
+  createProfile: data => post('/profiles',data),
+  getProfile: profileId => request('/profiles/'+id(profileId)),
+  updateProfile: (profileId,token,data) => request('/profiles/'+id(profileId),{method:'PUT',body:data,headers:profileHeaders(token)}),
+  uploadAvatar: (profileId,token,file) => {const body=new FormData();body.append('file',file);return profilePost('/profiles/'+id(profileId)+'/avatar',body,token);},
+  deleteAvatar: (profileId,token) => request('/profiles/'+id(profileId)+'/avatar',{method:'DELETE',headers:profileHeaders(token)}),
   health: () => request('/health'), serverInfo: () => request('/server-info'), cardKinds: () => request('/cards/kinds'),
   packs: () => request('/card-faces'), pack: packId => request('/card-faces/' + id(packId)),
   createPack: data => post('/card-faces', data), deletePack: packId => del('/card-faces/' + id(packId)),
@@ -21,16 +28,16 @@ export const api = {
   deleteFace: (packId, kind) => del('/card-faces/' + id(packId) + '/faces/' + id(kind)),
   validateRule: rule => post('/rules/validate', rule),
   rules: (filters = {}, signal) => { const query = new URLSearchParams(); for (const key of ['q','dealing_mode','judging_mode','players','tag','sort','limit','offset','official_only']) if (filters[key] !== undefined && filters[key] !== '') query.set(key, filters[key]); return request('/community/rules?' + query, {signal}); },
-  rule: ruleId => request('/community/rules/' + id(ruleId)), publishRule: data => post('/community/rules', data),
+  rule: ruleId => request('/community/rules/' + id(ruleId)), publishRule: (data,profileToken) => profilePost('/community/rules', data,profileToken),
   likeRule: ruleId => post('/community/rules/' + id(ruleId) + '/like'), downloadRule: ruleId => post('/community/rules/' + id(ruleId) + '/download'),
   rooms: () => request('/rooms'), room: code => request('/rooms/' + id(code)),
-  createRoom: data => post('/rooms', data),
-  async joinRoom(code, data) {
+  createRoom: (data,profileToken) => profilePost('/rooms', data,profileToken),
+  async joinRoom(code, data, profileToken) {
     const path = '/rooms/' + id(code) + '/join';
-    try { return await post(path,data); } catch (error) {
+    try { return await profilePost(path,data,profileToken); } catch (error) {
       if (error.code !== 'pack_not_found' || data.card_face_pack_id === 'base') throw error;
       store.setPack('base');
-      return post(path,{...data,card_face_pack_id:'base'});
+      return profilePost(path,{...data,card_face_pack_id:'base'},profileToken);
     }
   },
 };
@@ -38,7 +45,18 @@ const storage = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem('xcard.' + key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { if (value === null) localStorage.removeItem('xcard.' + key); else localStorage.setItem('xcard.' + key, JSON.stringify(value)); } catch { /* Private browsing must still allow play. */ } },
 };
+// Persistence is optional; the active identity must survive blocked browser storage.
+let profileAuth;
 export const store = {
+  getPersonalPacks: () => storage.get('personalPacks',[]),
+  addPersonalPack: id => storage.set('personalPacks',[...new Set([...store.getPersonalPacks(),id])]),
+  getProfileAuth() {
+    if(profileAuth !== undefined)return profileAuth;
+    const a=storage.get('profileAuth',null);
+    profileAuth=a && typeof a.profileId==='string' && a.profileId && typeof a.profileToken==='string' && a.profileToken ? a : null;
+    return profileAuth;
+  },
+  setProfileAuth(auth) {profileAuth=auth?{...auth}:null;storage.set('profileAuth',profileAuth);},
   getSession() { const s = storage.get('session', null); return s && ['roomCode','playerId','playerToken','nickname'].every(k => typeof s[k] === 'string' && s[k]) ? s : null; },
   setSession: s => storage.set('session', s), clearSession: () => storage.set('session', null),
   getPack: () => storage.get('cardFacePackId', 'base'), setPack: value => storage.set('cardFacePackId', value),
@@ -119,6 +137,23 @@ export function el(tag, attrs = {}, ...children) {
 }
 export const button = (text, handler, className = 'btn', attrs = {}) => el('button',{type:'button',class:className,onclick:handler,...attrs},text);
 export const badge = (text, className = '') => el('span',{class:'badge ' + className},text);
+export const PRESET_AVATARS = {spade:'♠',heart:'♥',diamond:'♦',club:'♣',crown:'♛',joker:'★'};
+export function validateAvatarURL(source) {
+  if(typeof source!=='string')return null;
+  if(source.startsWith('preset:') && Object.hasOwn(PRESET_AVATARS,source.slice(7)))return source;
+  // Accept only the exact same-origin upload route, without query, escapes or traversal.
+  if(/^\/uploads\/avatars\/[A-Za-z0-9_-]+\.webp$/.test(source))return source;
+  return null;
+}
+export function renderAvatar(subject = {}, size = 'md') {
+  const node=el('span',{class:'avatar avatar-'+(['xs','sm','md','lg','hero'].includes(size)?size:'md'),'aria-label':subject.nickname||'玩家'});
+  const initial=Array.from(subject.nickname||'玩')[0];const url=validateAvatarURL(subject.avatar_url);
+  node.textContent=initial;
+  if(url?.startsWith('preset:')) {node.classList.add('avatar-emblem','avatar-'+url.slice(7));node.textContent=PRESET_AVATARS[url.slice(7)];}
+  else if(url){const image=el('img',{src:url,alt:'',draggable:false});image.addEventListener('error',()=>node.replaceChildren(initial),{once:true});node.replaceChildren(image);}
+  return node;
+}
+export const timerLabel = rule => rule?.timing?.enabled ? '⏱ '+(rule.timing.locked?'官方固定 ':'')+rule.timing.turn_seconds+'s' : '⏱ 不限时';
 export const field = (label, input, hint) => el('label',{class:'field'},el('span',{},label),input,hint && el('small',{},hint));
 export function select(options, value, onchange, attrs = {}) {
   const node = el('select',{...attrs,onchange},options.map(item => {const [v,t] = Array.isArray(item) ? item : [item,item]; return el('option',{value:v,selected:String(v) === String(value)},t);}));
