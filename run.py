@@ -1,4 +1,4 @@
-"""Convenience launcher: python run.py."""
+"""Convenience launcher; accepts all python -m xcard flags, including --tunnel."""
 
 from xcard.__main__ import main
 

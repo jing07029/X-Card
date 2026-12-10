@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from xcard.models.cards import Card, build_deck, sort_cards
 from xcard.models.rules import RuleDefinition
-from xcard.engine.patterns import EvaluatedPlay, can_beat, evaluate_play
+from xcard.engine.patterns import EvaluatedPlay, can_beat, evaluate_play, find_playable_hint
 
 
 class GameError(ValueError):
@@ -421,6 +421,47 @@ class GameEngine:
                 if self._player(leader_id).eliminated
                 else leader_id
             )
+
+    def handle_timeout(self, expected_player_id: str | None = None) -> dict | None:
+        """Apply one timeout synchronously; the room server owns scheduling."""
+        state, judging, timing = self.state, self.rule.judging, self.rule.timing
+        current_id = state.current_turn_player_id
+        if (state.phase not in ("bidding", "playing") or not timing.enabled
+                or current_id is None
+                or (expected_player_id is not None and expected_player_id != current_id)
+                or (state.phase == "playing" and judging.mode == "manual_judge"
+                    and not judging.turn_enforced and judging.manual_turn_free_play)):
+            return None
+
+        def notice() -> dict:
+            self._log("timeout_notice", player_id=current_id)
+            return {"kind": "timeout_notice", "player_id": current_id}
+
+        if timing.timeout_action == "notify_only":
+            return notice()
+        if state.phase == "bidding":
+            self.bid(current_id, 0)
+            return {"kind": "auto_bid", "player_id": current_id, "score": 0}
+        can_pass = (state.current_trick_play is not None
+                    or judging.allow_pass_when_leading or judging.mode == "manual_judge")
+        if can_pass:
+            self.pass_turn(current_id)
+            return {"kind": "auto_pass", "player_id": current_id}
+        if timing.timeout_action == "auto_pass":
+            # A mandatory lead cannot safely be passed. Notify once and retain it.
+            return notice()
+        player = self._player(current_id)
+        card_ids = find_playable_hint(player.hand, None, self.rule)
+        if not card_ids and player.hand:
+            card_ids = [player.hand[-1].id]
+        if card_ids:
+            try:
+                self.play_cards(current_id, card_ids)
+            except GameError:
+                # Custom rules may disallow singles and offer no legal lead.
+                return notice()
+            return {"kind": "auto_play", "player_id": current_id, "card_ids": card_ids}
+        return notice()
 
     def _draw_into(self, player: PlayerState, count: int) -> list[Card]:
         drawn = []

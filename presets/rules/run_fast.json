@@ -11,6 +11,7 @@
   "include_jokers": true,
   "dealing": {"mode": "auto_deal", "initial_hand_size": 13, "bottom_cards_count": 0},
   "bidding": {"enabled": false},
+  "timing": {"enabled": true, "turn_seconds": 20, "bid_seconds": 15, "timeout_action": "auto_pass_or_play", "locked": true},
   "judging": {
     "mode": "auto_judge",
     "reveal_hands_on_finish": true,

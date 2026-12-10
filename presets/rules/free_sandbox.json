@@ -11,6 +11,7 @@
   "include_jokers": true,
   "dealing": {"mode": "manual_draw", "allow_manual_draw": true, "initial_hand_size": 0, "draw_limit_per_turn": null, "allow_draw_anytime": true, "reshuffle_discard_when_empty": true},
   "bidding": {"enabled": false},
+  "timing": {"enabled": false, "turn_seconds": 60, "bid_seconds": 15, "timeout_action": "notify_only", "locked": true},
   "judging": {
     "mode": "manual_judge", "allowed_patterns": ["any"],
     "reveal_hands_on_finish": false,

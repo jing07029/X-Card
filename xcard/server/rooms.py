@@ -6,10 +6,13 @@ are deleted when all players explicitly leave, never on a network disconnect.
 """
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import re
 import secrets
+import math
+import time
 from uuid import uuid4
 
 from aiohttp import web
@@ -18,6 +21,8 @@ from xcard.engine.game_engine import GameEngine, GameError
 from xcard.engine.patterns import find_playable_hint
 from xcard.models.rules import RuleDefinition
 from xcard.storage.database import Database
+
+logger = logging.getLogger(__name__)
 
 
 class RoomError(ValueError):
@@ -55,6 +60,9 @@ class RoomPlayer:
     connected: bool = False
     card_face_pack_id: str = "base"
     explicitly_left: bool = False
+    profile_id: str | None = None
+    avatar_url: str | None = None
+    title: str = ""
 
 
 @dataclass
@@ -75,6 +83,12 @@ class Room:
     senders: dict[str, SocketSender] = field(default_factory=dict, repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     chat_history: list[dict] = field(default_factory=list)
+    turn_deadline_at: float | None = None
+    turn_duration_seconds: int | None = None
+    turn_timer_token: int = 0
+    turn_timer_task: asyncio.Task | None = field(default=None, repr=False)
+    match_recorded: bool = False
+    current_match_id: str | None = None
 
     @property
     def rule(self) -> RuleDefinition:
@@ -110,9 +124,12 @@ class Room:
                 # A pack deletion can be waiting to refresh this locked room.
                 pack = db.get_card_face_pack("base")
             item.update(ready=player.ready, connected=player.connected,
+                        profile_id=player.profile_id, avatar_url=player.avatar_url, title=player.title,
                         card_face_pack_id=player.card_face_pack_id,
                         card_face_faces=dict(pack["faces"]))
         state.update(self.summary(), host_player_id=self.host_player_id,
+                     server_now=time.time(), turn_deadline_at=self.turn_deadline_at,
+                     turn_duration_seconds=self.turn_duration_seconds,
                      min_players=self.rule.min_players,
                      chat_history=[dict(m) for m in self.chat_history[-50:]])
         return state
@@ -122,11 +139,100 @@ class RoomManager:
     SEND_TIMEOUT = 5.0
     CLOSE_TIMEOUT = 2.0
 
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, timer_scale: float = 1.0):
+        if not math.isfinite(timer_scale) or timer_scale <= 0:
+            raise ValueError("timer_scale must be positive and finite")
         self.db = db
+        self.timer_scale = timer_scale
         self.rooms: dict[str, Room] = {}
         self.closing = False
         self._tasks: set[asyncio.Task] = set()
+
+    @staticmethod
+    def _clear_timer(room: Room) -> None:
+        room.turn_timer_token += 1
+        task, room.turn_timer_task = room.turn_timer_task, None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+        room.turn_deadline_at = room.turn_duration_seconds = None
+
+    def _schedule_timer(self, room: Room) -> None:
+        self._clear_timer(room)
+        state, judging, timing = room.engine.state, room.rule.judging, room.rule.timing
+        enforced = (judging.mode == "auto_judge" or judging.turn_enforced
+                    or not judging.manual_turn_free_play)
+        if (self.closing or not timing.enabled or state.current_turn_player_id is None
+                or not (state.phase == "bidding" or (state.phase == "playing" and enforced))):
+            return
+        duration = timing.bid_seconds if state.phase == "bidding" else timing.turn_seconds
+        room.turn_duration_seconds = duration
+        delay = duration * self.timer_scale
+        room.turn_deadline_at = time.time() + delay
+        room.turn_timer_task = self._spawn(self._turn_timeout(
+            room, room.turn_timer_token, state.current_turn_player_id, delay))
+
+    async def _turn_timeout(self, room: Room, token: int, player_id: str, delay: float) -> None:
+        await asyncio.sleep(delay)
+        async with room.lock:
+            if (self.closing or self.rooms.get(room.room_code) is not room
+                    or room.turn_timer_token != token):
+                return
+            bidding = room.engine.state.bidding_state
+            result = room.engine.handle_timeout(player_id)
+            if room.engine.state.bidding_state is not None and room.engine.state.bidding_state is not bidding:
+                room.current_match_id = uuid4().hex
+            if result is None or result["kind"] == "timeout_notice":
+                self._clear_timer(room)
+            else:
+                self._schedule_timer(room)
+            self._record_finished_match(room)
+            if result is not None:
+                await self._broadcast_state(room)
+                verb = {"auto_bid": "叫分超时，自动不叫", "auto_pass": "出牌超时，自动过牌",
+                        "auto_play": "出牌超时，自动出牌", "timeout_notice": "回合时间已到"}[result["kind"]]
+                await self._event(room, result["kind"], f"{room.player(player_id).nickname} {verb}")
+
+    def _record_finished_match(self, room: Room) -> None:
+        state = room.engine.state
+        if state.phase != "finished" or room.match_recorded:
+            return
+        timestamp = now()
+        players = [{"player_id": p.player_id, "profile_id": room.player(p.player_id).profile_id,
+                    "nickname": p.nickname} for p in state.players]
+        results = []
+        for player in state.players:
+            profile_id = room.player(player.player_id).profile_id
+            if profile_id:
+                won = player.player_id in state.winners
+                results.append((profile_id, {
+                    "room_code": room.room_code, "rule_name": room.rule.name, "role": player.role,
+                    "result": "win" if won else ("eliminated" if player.eliminated else "loss"),
+                    "players": players, "finished_at": timestamp,
+                }, won))
+        try:
+            self.db.record_match_results(room.current_match_id, results)
+        except Exception:
+            # Leave this retryable; persistence must never block gameplay.
+            logger.exception("Could not record match %s in room %s",
+                             room.current_match_id, room.room_code)
+        else:
+            room.match_recorded = True
+
+    def _authenticate_profile(self, profile_id: str | None, token: str | None) -> None:
+        if profile_id is None:
+            return
+        if not token:
+            raise RoomError("Profile token required", "unauthorized", 401)
+        if not self.db.verify_profile_token(profile_id, token):
+            raise RoomError("Invalid profile token", "unauthorized", 403)
+
+    def _apply_profile(self, player: RoomPlayer, profile_id: str | None) -> None:
+        if profile_id is None:
+            return
+        profile = self.db.get_profile(profile_id)
+        player.profile_id = profile_id
+        player.nickname = profile["nickname"]
+        player.avatar_url, player.title = profile["avatar_url"], profile["title"]
 
     def _spawn(self, coroutine) -> asyncio.Task:
         task = asyncio.create_task(coroutine)
@@ -170,7 +276,9 @@ class RoomManager:
 
     async def create_room(self, nickname: str, rule_id: str | None = None,
                           rule_definition: dict | None = None, room_code: str | None = None,
-                          card_face_pack_id: str = "base") -> dict:
+                          card_face_pack_id: str = "base", profile_id: str | None = None,
+                          profile_token: str | None = None) -> dict:
+        self._authenticate_profile(profile_id, profile_token)
         name = validate_nickname(nickname)
         rule_id, rule = self._rule(rule_id, rule_definition)
         self._pack(card_face_pack_id)
@@ -183,8 +291,9 @@ class RoomManager:
             code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
         player = RoomPlayer(uuid4().hex, name, secrets.token_urlsafe(24), 0,
                             ready=True, card_face_pack_id=card_face_pack_id)
+        self._apply_profile(player, profile_id)
         engine = GameEngine(rule, host_player_id=player.player_id)
-        engine.add_player(player.player_id, name, card_face_pack_id)
+        engine.add_player(player.player_id, player.nickname, card_face_pack_id)
         room = Room(code, rule_id, engine, [player])
         # No await before insertion: room-code allocation is atomic on the loop.
         self.rooms[code] = room
@@ -196,7 +305,8 @@ class RoomManager:
                 "room": room.to_snapshot(player.player_id, self.db)}
 
     async def join_room(self, room_code: str, nickname: str, player_id: str | None = None,
-                        player_token: str | None = None, card_face_pack_id: str = "base") -> dict:
+                        player_token: str | None = None, card_face_pack_id: str = "base",
+                        profile_id: str | None = None, profile_token: str | None = None) -> dict:
         room = self._room(room_code)
         async with room.lock:
             self._live(room)
@@ -213,6 +323,9 @@ class RoomManager:
                 player.card_face_pack_id = card_face_pack_id
                 room.engine._player(player.player_id).card_face_pack_id = card_face_pack_id
             else:
+                self._authenticate_profile(profile_id, profile_token)
+                if profile_id is not None and any(p.profile_id == profile_id for p in room.players):
+                    raise RoomError("Profile already has a seat in this room", "duplicate_profile", 409)
                 self._pack(card_face_pack_id)
                 name = validate_nickname(nickname)
                 if room.engine.state.phase != "lobby":
@@ -221,7 +334,8 @@ class RoomManager:
                     raise RoomError("Room is full", "room_full", 409)
                 player = RoomPlayer(uuid4().hex, name, secrets.token_urlsafe(24),
                                     len(room.players), card_face_pack_id=card_face_pack_id)
-                room.engine.add_player(player.player_id, name, card_face_pack_id)
+                self._apply_profile(player, profile_id)
+                room.engine.add_player(player.player_id, player.nickname, card_face_pack_id)
                 room.players.append(player)
             await self._broadcast_state(room)
             return self._credentials(room, player)
@@ -372,6 +486,7 @@ class RoomManager:
                 self._rebuild(room)
         self._repair_host(room)
         if not room.players or all(p.explicitly_left for p in room.players):
+            self._clear_timer(room)
             self.rooms.pop(room.room_code, None)
         if ws is not None:
             self._spawn(self._close(ws))
@@ -392,6 +507,8 @@ class RoomManager:
                 if not isinstance(payload, dict) or not isinstance(payload.get("type"), str):
                     raise ValueError("Message must be an object with a type")
                 action, engine = payload["type"], room.engine
+                previous_turn = (engine.state.phase, engine.state.current_turn_player_id)
+                previous_bidding = engine.state.bidding_state
                 if action == "ping":
                     await self._send(room, player_id, {"type": "pong"})
                     return
@@ -421,6 +538,8 @@ class RoomManager:
                     if any(not p.ready for p in room.players if p.player_id != player_id):
                         raise GameError("All other players must be ready")
                     engine.start_game(player_id)
+                    room.current_match_id = uuid4().hex
+                    room.match_recorded = False
                 elif action == "restart_game":
                     self._host(room, player_id)
                     mode = payload.get("mode", "lobby")
@@ -430,6 +549,9 @@ class RoomManager:
                     if mode == "rematch" and not room.rule.min_players <= len(retained) <= min(4, room.rule.max_players):
                         raise GameError("Player count is outside the rule limits")
                     engine.restart_game(player_id)
+                    self._clear_timer(room)
+                    room.match_recorded = False
+                    room.current_match_id = None
                     self._purge_departed(room)
                     engine = room.engine
                     if not room.players:
@@ -439,6 +561,7 @@ class RoomManager:
                         p.ready = p.player_id == player_id
                     if mode == "rematch":
                         engine.start_game(player_id)
+                        room.current_match_id = uuid4().hex
                 elif action == "request_hint":
                     if engine.state.phase != "playing":
                         raise GameError("Hints require the playing phase")
@@ -462,6 +585,14 @@ class RoomManager:
                     return
                 else:
                     self._engine_action(engine, player_id, action, payload)
+                if (action not in ("start_game", "restart_game")
+                        and room.engine.state.bidding_state is not None
+                        and room.engine.state.bidding_state is not previous_bidding):
+                    room.current_match_id = uuid4().hex
+                if (previous_turn != (room.engine.state.phase, room.engine.state.current_turn_player_id)
+                        or action in ("start_game", "restart_game", "bid", "play_cards", "pass_turn")):
+                    self._schedule_timer(room)
+                self._record_finished_match(room)
                 await self._broadcast_state(room)
                 await self._event(room, action, f"{player.nickname}: {action}")
             except (GameError, ValueError, KeyError) as exc:
@@ -523,11 +654,24 @@ class RoomManager:
                                 room.engine._player(p.player_id).card_face_pack_id = "base"
                     await self._broadcast_state(room)
 
+    async def refresh_profile_for_rooms(self, profile_id: str) -> None:
+        for room in list(self.rooms.values()):
+            async with room.lock:
+                changed = False
+                for player in room.players:
+                    if player.profile_id == profile_id:
+                        self._apply_profile(player, profile_id)
+                        room.engine._player(player.player_id).nickname = player.nickname
+                        changed = True
+                if changed:
+                    await self._broadcast_state(room)
+
     async def close(self) -> None:
         self.closing = True
         sockets = []
         for room in list(self.rooms.values()):
             async with room.lock:
+                self._clear_timer(room)
                 sockets.extend(room.sockets.values())
                 for pid in list(room.sockets):
                     self._remove_socket(room, pid)

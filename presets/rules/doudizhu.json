@@ -12,6 +12,7 @@
   "rank_order": ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A", "2", "SJ", "BJ"],
   "dealing": {"mode": "auto_deal", "allow_manual_draw": false, "initial_hand_size": 17, "bottom_cards_count": 3},
   "bidding": {"enabled": true, "max_score": 3, "give_bottom_cards_to_winner": true, "winner_leads_first": true},
+  "timing": {"enabled": true, "turn_seconds": 25, "bid_seconds": 15, "timeout_action": "auto_pass_or_play", "locked": true},
   "judging": {
     "mode": "auto_judge",
     "reveal_hands_on_finish": true,

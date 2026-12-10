@@ -1,6 +1,7 @@
 """Versioned REST endpoints, bounded uploads, and the WebSocket protocol."""
 
 import json
+import asyncio
 from pathlib import Path
 import re
 import socket
@@ -14,8 +15,11 @@ from xcard.config import MAX_UPLOAD_SIZE
 from xcard.models.cards import CARD_KIND_META, CARD_KINDS
 from xcard.models.rules import RuleDefinition
 from xcard.server.rooms import RoomError, RoomManager
-from xcard.storage.database import Database
-from xcard.storage.media import delete_pack_media, remove_pack_card_face, save_pack_card_face
+from xcard.server.network import network_info
+from xcard.server.tunnel import TunnelManager
+from xcard.storage.database import Database, PRESET_AVATARS
+from xcard.storage.media import (delete_pack_media, remove_pack_card_face, save_pack_card_face,
+                                 save_profile_avatar, remove_profile_avatar, _delete_previous_avatar)
 
 DB = web.AppKey("db", Database)
 ROOMS = web.AppKey("rooms", RoomManager)
@@ -23,32 +27,17 @@ UPLOADS = web.AppKey("uploads_dir", Path)
 STATIC = web.AppKey("static_dir", Path)
 HOST = web.AppKey("host", str)
 PORT = web.AppKey("port", int)
+AVATARS = web.AppKey("avatars_dir", Path)
+PUBLIC_URL = web.AppKey("public_url", str)
+TUNNEL = web.AppKey("tunnel", TunnelManager)
+TRUSTED_PROXIES = web.AppKey("trusted_proxies", set)
 PACK_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FILENAME = re.compile(r"[A-Za-z0-9_-]+\.webp")
 
 
 def server_urls(port: int, host: str = "0.0.0.0") -> list[str]:
-    """Best-effort LAN discovery works even on offline machines."""
-    host = host.strip("[]")
-    if host not in ("0.0.0.0", "::", ""):
-        authority = f"[{host}]" if ":" in host else host
-        return [f"http://{authority}:{port}"]
-    addresses: set[str] = set()
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(("192.0.2.1", 80))  # Routing lookup; sends no packets.
-            addresses.add(probe.getsockname()[0])
-    except OSError:
-        pass
-    try:
-        addresses.update(info[4][0] for info in socket.getaddrinfo(
-            socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM))
-    except OSError:
-        pass
-    return [f"http://localhost:{port}", *[
-        f"http://{ip}:{port}" for ip in sorted(addresses)
-        if not ip.startswith("127.") and ip != "0.0.0.0"
-    ]]
+    """Compatibility wrapper for categorized, VPN-aware discovery."""
+    return network_info(port, host)["urls"]
 
 
 class BoundedMultipartStream:
@@ -128,8 +117,17 @@ async def health(request: web.Request) -> web.Response:
 
 
 async def server_info(request: web.Request) -> web.Response:
-    return web.json_response({"host": request.app[HOST], "port": request.app[PORT],
-                              "urls": server_urls(request.app[PORT], request.app[HOST])})
+    tunnel = request.app.get(TUNNEL)
+    options = dict(public_url=request.app.get(PUBLIC_URL),
+                   tunnel=tunnel.snapshot() if tunnel else None,
+                   headers=getattr(request, "headers", {}),
+                   remote=getattr(request, "remote", None),
+                   trusted_proxies=request.app.get(TRUSTED_PROXIES))
+    if isinstance(request, web.Request):
+        data = await asyncio.to_thread(network_info, request.app[PORT], request.app[HOST], **options)
+    else:
+        data = network_info(request.app[PORT], request.app[HOST], **options)
+    return web.json_response(data)
 
 
 async def card_kinds(request: web.Request) -> web.Response:
@@ -155,11 +153,8 @@ async def get_pack(request: web.Request) -> web.Response:
     return web.json_response(request.app[DB].get_card_face_pack(request.match_info["pack_id"]))
 
 
-async def upload_face(request: web.Request) -> web.Response:
-    pack_id, kind = request.match_info["pack_id"], request.match_info["card_kind"]
-    if not PACK_ID.fullmatch(pack_id) or kind not in CARD_KINDS or pack_id == "base":
-        raise ValueError("Invalid pack or card kind")
-    request.app[DB].get_card_face_pack(pack_id)
+async def read_upload(request: web.Request) -> bytes:
+    """Read exactly one file using the shared raw-stream and decoded-file bounds."""
     if request.content_type != "multipart/form-data":
         raise ValueError("Expected a multipart file upload")
     if request.content_length is not None and request.content_length > request.client_max_size:
@@ -191,7 +186,17 @@ async def upload_face(request: web.Request) -> web.Response:
             AssertionError, ConnectionError, BadContentDispositionHeader,
             BadContentDispositionParam) as exc:
         raise ValueError("Malformed multipart upload") from exc
-    pack = save_pack_card_face(request.app[DB], pack_id, kind, bytes(raw), request.app[UPLOADS])
+    return bytes(raw)
+
+
+async def upload_face(request: web.Request) -> web.Response:
+    pack_id, kind = request.match_info["pack_id"], request.match_info["card_kind"]
+    if not PACK_ID.fullmatch(pack_id) or kind not in CARD_KINDS or pack_id == "base":
+        raise ValueError("Invalid pack or card kind")
+    request.app[DB].get_card_face_pack(pack_id)
+    raw = await read_upload(request)
+    pack = await asyncio.to_thread(save_pack_card_face, request.app[DB], pack_id, kind,
+                                   raw, request.app[UPLOADS])
     await request.app[ROOMS].refresh_pack_for_rooms(pack_id)
     return web.json_response(pack)
 
@@ -241,10 +246,12 @@ async def get_rule(request: web.Request) -> web.Response:
 
 
 async def publish_rule(request: web.Request) -> web.Response:
-    data = await object_body(request, {"rule_definition", "name", "author", "description", "tags"})
+    data = await object_body(request, {"rule_definition", "name", "author", "description", "tags", "author_profile_id"})
     if "rule_definition" not in data:
         raise ValueError("rule_definition is required")
     rule = RuleDefinition.model_validate(data["rule_definition"])
+    if data.get("author_profile_id") is not None:
+        authenticate_profile(request, data["author_profile_id"])
     metadata = {k: v for k, v in data.items() if k != "rule_definition"}
     return web.json_response(request.app[DB].publish_rule(rule, **metadata), status=201)
 
@@ -263,16 +270,20 @@ async def list_rooms(request: web.Request) -> web.Response:
 
 
 async def create_room(request: web.Request) -> web.Response:
-    data = await object_body(request, {"nickname", "rule_id", "rule_definition", "room_code", "card_face_pack_id"})
+    data = await object_body(request, {"nickname", "rule_id", "rule_definition", "room_code", "card_face_pack_id", "profile_id", "profile_token"})
     if "nickname" not in data:
         raise ValueError("nickname is required")
+    if "X-Profile-Token" in request.headers:
+        data["profile_token"] = request.headers["X-Profile-Token"]
     return web.json_response(await request.app[ROOMS].create_room(**data), status=201)
 
 
 async def join_room(request: web.Request) -> web.Response:
-    data = await object_body(request, {"nickname", "player_id", "player_token", "card_face_pack_id"})
+    data = await object_body(request, {"nickname", "player_id", "player_token", "card_face_pack_id", "profile_id", "profile_token"})
     if "nickname" not in data:
         raise ValueError("nickname is required")
+    if "X-Profile-Token" in request.headers:
+        data["profile_token"] = request.headers["X-Profile-Token"]
     return web.json_response(await request.app[ROOMS].join_room(request.match_info["room_code"], **data))
 
 
@@ -321,9 +332,88 @@ async def uploaded_file(request: web.Request) -> web.FileResponse:
     return web.FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
+PROFILE_FIELDS = {"nickname", "bio", "title", "avatar_url", "favorite_pack_id"}
+
+
+def authenticate_profile(request: web.Request, profile_id: str, token: str | None = None) -> None:
+    request.app[DB].get_profile(profile_id)
+    token = request.headers.get("X-Profile-Token", token)
+    if not token:
+        raise RoomError("Profile token required", "unauthorized", 401)
+    if not request.app[DB].verify_profile_token(profile_id, token):
+        raise RoomError("Invalid profile token", "forbidden", 403)
+
+
+def validate_public_avatar(data: dict) -> None:
+    url = data.get("avatar_url")
+    if url is not None and (not isinstance(url, str) or url not in PRESET_AVATARS):
+        raise ValueError("avatar_url must be null or a supported preset; upload custom avatars separately")
+
+
+async def create_profile(request: web.Request) -> web.Response:
+    data = await object_body(request, PROFILE_FIELDS)
+    if "nickname" not in data:
+        raise ValueError("nickname is required")
+    validate_public_avatar(data)
+    profile, token = request.app[DB].create_profile(**data)
+    return web.json_response({"profile": profile, "profile_token": token}, status=201)
+
+
+async def get_profile(request: web.Request) -> web.Response:
+    return web.json_response({"profile": request.app[DB].get_profile(request.match_info["profile_id"])})
+
+
+async def update_profile(request: web.Request) -> web.Response:
+    data = await object_body(request, PROFILE_FIELDS | {"profile_token"})
+    profile_id = request.match_info["profile_id"]
+    authenticate_profile(request, profile_id, data.pop("profile_token", None))
+    validate_public_avatar(data)
+    previous = request.app[DB].get_profile(profile_id)["avatar_url"]
+    profile = request.app[DB].update_profile(profile_id, **data)
+    if "avatar_url" in data:
+        _delete_previous_avatar(profile_id, previous, request.app[AVATARS])
+    await request.app[ROOMS].refresh_profile_for_rooms(profile_id)
+    return web.json_response({"profile": profile})
+
+
+async def upload_avatar(request: web.Request) -> web.Response:
+    profile_id = request.match_info["profile_id"]
+    authenticate_profile(request, profile_id)
+    raw = await read_upload(request)
+    profile = await asyncio.to_thread(save_profile_avatar, request.app[DB], profile_id,
+                                      raw, request.app[AVATARS])
+    await request.app[ROOMS].refresh_profile_for_rooms(profile_id)
+    return web.json_response({"profile": profile})
+
+
+async def delete_avatar(request: web.Request) -> web.Response:
+    profile_id = request.match_info["profile_id"]
+    authenticate_profile(request, profile_id)
+    profile = remove_profile_avatar(request.app[DB], profile_id, request.app[AVATARS])
+    await request.app[ROOMS].refresh_profile_for_rooms(profile_id)
+    return web.json_response({"profile": profile})
+
+
+async def avatar_file(request: web.Request) -> web.FileResponse:
+    filename = request.match_info["filename"]
+    if not FILENAME.fullmatch(filename):
+        raise web.HTTPNotFound()
+    root = request.app[AVATARS].resolve()
+    path = root / filename
+    if path.is_symlink() or path.resolve().parent != root or not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
 def register_routes(app: web.Application) -> None:
     app.add_routes([
         web.get("/api/v1/health", health), web.get("/api/v1/server-info", server_info),
+        web.post("/api/v1/profiles", create_profile),
+        web.get("/api/v1/profiles/{profile_id}", get_profile),
+        web.put("/api/v1/profiles/{profile_id}", update_profile),
+        web.post("/api/v1/profiles/{profile_id}/avatar", upload_avatar),
+        web.delete("/api/v1/profiles/{profile_id}/avatar", delete_avatar),
+        web.get("/uploads/avatars/{filename}", avatar_file),
         web.get("/api/v1/cards/kinds", card_kinds),
         web.get("/api/v1/card-faces", list_packs), web.post("/api/v1/card-faces", create_pack),
         web.get("/api/v1/card-faces/{pack_id}", get_pack),

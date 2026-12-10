@@ -105,6 +105,14 @@ class JudgingConfig(SchemaModel):
         return self
 
 
+class TimingConfig(SchemaModel):
+    enabled: bool = False
+    turn_seconds: int = Field(default=30, ge=5, le=300)
+    bid_seconds: int = Field(default=15, ge=5, le=120)
+    timeout_action: Literal["auto_pass_or_play", "auto_pass", "notify_only"] = "auto_pass_or_play"
+    locked: bool = False
+
+
 class RuleDefinition(SchemaModel):
     schema_version: str = "1.0"
     id: str | None = None
@@ -120,6 +128,7 @@ class RuleDefinition(SchemaModel):
     dealing: DealingConfig = Field(default_factory=DealingConfig)
     bidding: BiddingConfig = Field(default_factory=BiddingConfig)
     judging: JudgingConfig = Field(default_factory=JudgingConfig)
+    timing: TimingConfig = Field(default_factory=TimingConfig)
 
     @model_validator(mode="after")
     def validate_setup(self) -> "RuleDefinition":

@@ -106,6 +106,47 @@ D:\Code\X-Card\
 ## 3. REST API Contract (`/api/v1`)
 All JSON responses use UTF-8. Errors return `{"error": "<message>", "code": "<error_code>"}` with appropriate HTTP status codes (`400`, `403`, `404`, `409`, `413`).
 
+### Upgrade Milestone A backend extensions
+
+- Rules include `timing` (`enabled=false` for custom rules that omit it,
+  `turn_seconds=30`, `bid_seconds=15`, `timeout_action="auto_pass_or_play"`,
+  `locked=false`). Official preset timers are locked metadata for editors;
+  Dou Dizhu uses 25/15 seconds, Run Fast 20/15, and sandbox timing is disabled.
+  The synchronous engine applies timeout policy; `RoomManager` owns cancellable,
+  generation-checked tasks under the room lock. Only actions that end/change a
+  turn reset the deadline. Snapshots include Unix `server_now`,
+  `turn_deadline_at`, and `turn_duration_seconds` (null when inactive).
+  `notify_only` sends one notice and clears the timer. A mandatory lead under
+  `auto_pass` also notifies once, retaining the legal turn.
+- `POST /api/v1/profiles` creates a persistent public profile and returns a secret
+  `profile_token` once. `GET /api/v1/profiles/{profile_id}` returns public fields
+  and stats only. `PUT` updates nickname, bio (160 characters), title (24), preset
+  avatar or null, and favorite pack; it requires `X-Profile-Token` (or a
+  `profile_token` JSON field). Only SHA-256 token hashes are stored.
+  `POST`/`DELETE /api/v1/profiles/{profile_id}/avatar` require the token header;
+  uploads are bounded at 5 MB, oriented and center-cropped to 256×256 WebP.
+  Versioned `/uploads/avatars/{filename}` files have immutable caching and
+  strictly validated paths. Replacements and removals clean up owned media.
+- Room creation/join accept optional `profile_id`; player snapshots include
+  `profile_id`, `avatar_url`, and `title`. Profile edits refresh active room
+  snapshots. Finishing via play, vote, or timeout records each linked player's
+  result once per round, with a 20-match history and computed win rate.
+  Community publication accepts `author_profile_id` with token-header
+  authentication; its nullable SQLite migration enables `rules_published` counts.
+- Server info retains `host`, `port`, `urls` and adds `local_urls`, `lan_urls`,
+  `vpn_mesh_urls`, `public_url`, `tunnel`, and `virtual_nics_filtered`.
+  LAN advertisements exclude virtual adapter names, loopback, APIPA and
+  198.18.0.0/15 TUN addresses. CGNAT/Tailscale and ZeroTier addresses are mesh URLs.
+  Public origin priority is explicit config, live tunnel, then forwarded headers.
+  Forwarded origins describe share links only; they confer no authentication.
+  Explicit bind hosts retain their original advertised URL behavior.
+- Both launchers accept `--public-url`/`XCARD_PUBLIC_URL` and
+  `--tunnel off|auto|cloudflared|localhost.run`/`XCARD_TUNNEL` (default off).
+  Auto prefers cloudflared, then OpenSSH. Public tunnels always forward to
+  `127.0.0.1:<port>` and are owned by an application cleanup context. Cloudflared
+  retries once with HTTP/2 after its first process exits; startup errors appear
+  in server info without preventing local play. No tunnel runs during unit tests.
+
 - `GET /api/v1/health` -> `{"status": "ok", "version": "0.1.0"}`
 - `GET /api/v1/server-info` -> `{"host": "...", "port": 8000, "urls": ["http://localhost:8000", "http://<lan-ip>:8000"]}`
 - `GET /api/v1/cards/kinds` -> metadata for all 15 card kinds + base asset URLs

@@ -471,6 +471,9 @@ def test_advertised_urls_match_bind_host_and_banner(tmp_path, monkeypatch, capsy
             return ("192.168.1.10", 0)
 
     import xcard.__main__ as launcher
+    from xcard.server import network
+    # Keep discovery deterministic when ipconfig contributes additional NICs.
+    monkeypatch.setattr(network, "discover_interfaces", lambda: [("192.168.1.10", "Ethernet")])
     loop = asyncio.new_event_loop()
     monkeypatch.setattr(api.socket, "socket", lambda *args: Probe())
     monkeypatch.setattr(api.socket, "getaddrinfo", lambda *args: [])
