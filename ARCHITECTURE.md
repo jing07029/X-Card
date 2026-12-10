@@ -36,8 +36,9 @@
    - Rooms are identified by a short room code (`4–8` uppercase alphanumeric characters, user-chosen or auto-generated).
    - Entering the same room code joins the same room (up to `min(4, rule.max_players)` players).
    - Server runs on local PC (`0.0.0.0:8000`) and reports LAN URLs (`/api/v1/server-info`) so players on the same network (PC or phone browsers) can join immediately.
-   - Anti-cheat private state: WebSocket state snapshots are personalized per recipient — each player only receives their own `hand` cards; opponents only show `hand_count` (unless a player explicitly toggles `hand_revealed` in manual mode).
+   - Anti-cheat private state: WebSocket state snapshots are personalized per recipient. During play each player receives their own `hand`; opponents show only `hand_count` unless manually revealed with `hand_revealed`. On round finish, opponents' remaining hands follow `rule.judging.reveal_hands_on_finish`: `true` for the Dou Dizhu showdown, `false` for the private `free_sandbox` manual table (unrevealed hands stay hidden).
    - Reconnection supported via `player_id` + `player_token` stored in client `localStorage`.
+   - Application lifecycle: `create_app()` exposes the database object at `app[api.DB]` immediately; SQLite opens and official presets load during startup via `cleanup_ctx`. Database operations require startup. Calling `await app.cleanup()` before startup is safe and opens no connection. `on_shutdown` closes WebSockets; cleanup closes SQLite after in-flight HTTP handlers drain. The launchers use `SafeAccessLogger`, which logs paths without credential-bearing query strings.
 
 ---
 

@@ -22,11 +22,28 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+class NotFoundError(KeyError):
+    """An explicit resource lookup miss, distinct from missing payload keys."""
+
+
 class Database:
-    def __init__(self, path: Path | str = DB_PATH):
+    def __init__(self, path: Path | str = DB_PATH, *, lazy: bool = False):
+        self.path = path
+        self._lock = RLock()
+        self._connection: sqlite3.Connection | None = None
+        self._closed = False
+        if not lazy:
+            self.open()
+
+    def open(self) -> None:
+        """Open once; applications may defer this until their startup context."""
+        if self._closed:
+            raise ValueError("Database is closed")
+        if self._connection is not None:
+            return
+        path = self.path
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self._lock = RLock()
         self._connection = sqlite3.connect(str(path), check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
         self._closed = False
@@ -54,6 +71,8 @@ class Database:
         with self._lock:
             if self._closed:
                 raise ValueError("Database is closed")
+            if self._connection is None:
+                raise ValueError("Database has not started")
             with self._connection:
                 if immediate:
                     self._connection.execute("BEGIN IMMEDIATE")
@@ -68,7 +87,8 @@ class Database:
     def close(self) -> None:
         with self._lock:
             if not self._closed:
-                self._connection.close()
+                if self._connection is not None:
+                    self._connection.close()
                 self._closed = True
 
     @staticmethod
@@ -155,7 +175,7 @@ class Database:
                 "SELECT * FROM community_rules WHERE id=?", (rule_id,)
             ).fetchone()
         if row is None:
-            raise KeyError(rule_id)
+            raise NotFoundError(rule_id)
         return self._rule_entry(row)
 
     def list_rules(
@@ -237,7 +257,7 @@ class Database:
             if not connection.execute(
                 "UPDATE community_rules SET likes=likes+1 WHERE id=?", (rule_id,)
             ).rowcount:
-                raise KeyError(rule_id)
+                raise NotFoundError(rule_id)
             likes = connection.execute(
                 "SELECT likes FROM community_rules WHERE id=?", (rule_id,)
             ).fetchone()[0]
@@ -249,7 +269,7 @@ class Database:
                 "UPDATE community_rules SET downloads=downloads+1 WHERE id=?",
                 (rule_id,),
             ).rowcount:
-                raise KeyError(rule_id)
+                raise NotFoundError(rule_id)
             row = connection.execute(
                 "SELECT rule_json FROM community_rules WHERE id=?", (rule_id,)
             ).fetchone()
@@ -300,7 +320,7 @@ class Database:
             "SELECT * FROM card_face_packs WHERE id=?", (pack_id,)
         ).fetchone()
         if row is None:
-            raise KeyError(pack_id)
+            raise NotFoundError(pack_id)
         return self._pack_entry(row)
 
     def list_card_face_packs(self) -> list[dict]:
@@ -381,4 +401,4 @@ class Database:
             if not connection.execute(
                 "DELETE FROM card_face_packs WHERE id=?", (pack_id,)
             ).rowcount:
-                raise KeyError(pack_id)
+                raise NotFoundError(pack_id)
