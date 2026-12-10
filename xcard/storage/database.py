@@ -190,21 +190,27 @@ class Database:
         sort: str = "newest",
         limit: int = 50,
         offset: int = 0,
+        official_only: bool | None = None,
     ) -> dict:
         orders = {
             "newest": "created_at DESC, id ASC",
             "popular": "likes DESC, created_at DESC, id ASC",
             "downloads": "downloads DESC, created_at DESC, id ASC",
         }
-        if sort not in orders or not 1 <= limit <= 1000 or offset < 0:
+        if (sort not in orders or type(limit) is not int or type(offset) is not int
+                or not 1 <= limit <= 100 or offset < 0):
             raise ValueError("Invalid sort or pagination")
         if players is not None and player_count is not None and players != player_count:
             raise ValueError("Conflicting player counts")
         count = players if players is not None else player_count
         if count is not None and not 2 <= count <= 4:
             raise ValueError("Player count must be 2..4")
+        if official_only is not None and type(official_only) is not bool:
+            raise ValueError("official_only must be a boolean")
         clauses: list[str] = []
         values: list[object] = []
+        if official_only:
+            clauses.append("is_official=1")
         if q:
             # A literal substring search; '%' and '_' are not wildcard operators.
             clauses.append(
@@ -237,7 +243,8 @@ class Database:
                 + f" ORDER BY {orders[sort]} LIMIT ? OFFSET ?",
                 [*values, limit, offset],
             ).fetchall()
-        return {"items": [self._rule_entry(row) for row in rows], "total": total}
+        return {"items": [self._rule_entry(row) for row in rows], "total": total,
+                "limit": limit, "offset": offset}
 
     def update_rule(self, rule_id: str, rule: RuleDefinition | dict) -> dict:
         with self._lock:

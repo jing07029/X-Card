@@ -157,7 +157,10 @@ class RoomManager:
     def _pack(self, pack_id: str) -> None:
         if not isinstance(pack_id, str):
             raise ValueError("Pack ID must be a string")
-        self.db.get_card_face_pack(pack_id)
+        try:
+            self.db.get_card_face_pack(pack_id)
+        except KeyError:
+            raise RoomError("Card face pack not found", "pack_not_found", 404) from None
 
     def list_rooms(self) -> list[dict]:
         return [r.summary() for r in self.rooms.values()]
@@ -197,14 +200,20 @@ class RoomManager:
         room = self._room(room_code)
         async with room.lock:
             self._live(room)
-            self._pack(card_face_pack_id)
             if player_id is not None or player_token is not None:
                 player = self.authenticate_ws(room_code, player_id, player_token)
+                try:
+                    self._pack(card_face_pack_id)
+                except RoomError as exc:
+                    if exc.code != "pack_not_found":
+                        raise
+                    card_face_pack_id = "base"
                 player.explicitly_left = False
                 self._repair_host(room, player)
                 player.card_face_pack_id = card_face_pack_id
                 room.engine._player(player.player_id).card_face_pack_id = card_face_pack_id
             else:
+                self._pack(card_face_pack_id)
                 name = validate_nickname(nickname)
                 if room.engine.state.phase != "lobby":
                     raise RoomError("New players can only join the lobby")

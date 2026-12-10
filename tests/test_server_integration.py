@@ -132,11 +132,29 @@ def test_health_metadata_static_cors_errors(tmp_path):
             await rest(client, "POST", "/api/v1/rooms", 400, json=[])
             await rest(client, "POST", "/api/v1/rooms", 413, data=BytesIO(b"x" * (6 * 1024 * 1024 + 1)))
             async with client.get("/") as response:
-                assert response.status == 200 and "X-Card Server Running" in await response.text()
+                assert response.status == 200 and 'src="/js/main.js"' in await response.text()
         # The app also supports a frontend directory that does not exist yet.
         async with client_for(tmp_path, static_dir=tmp_path / "absent") as client:
             async with client.get("/") as response:
                 assert response.status == 200
+    asyncio.run(scenario())
+
+
+def test_frontend_static_modules(tmp_path):
+    async def scenario():
+        async with client_for(tmp_path) as client:
+            paths = ["/", "/manifest.json", "/css/styles.css", *[
+                f"/js/{name}.js" for name in (
+                    "main", "api", "card-renderer", "table-view", "card-studio",
+                    "rule-editor", "community-view")]]
+            for path in paths:
+                async with client.get(path) as response:
+                    assert response.status == 200, path
+                    assert await response.read(), path
+                    if path == "/manifest.json":
+                        manifest = await response.json()
+                        assert manifest["start_url"] == "/"
+                        assert manifest["display"] == "standalone"
     asyncio.run(scenario())
 
 

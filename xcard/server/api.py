@@ -220,11 +220,19 @@ async def validate_rule(request: web.Request) -> web.Response:
 
 async def list_rules(request: web.Request) -> web.Response:
     query = request.query
+    official_only = None
+    if "official_only" in query:
+        value = query["official_only"].lower()
+        if value not in ("true", "false"):
+            raise ValueError("official_only must be true or false")
+        official_only = value == "true"
     data = request.app[DB].list_rules(
         q=query.get("q", ""), dealing_mode=query.get("dealing_mode"),
         judging_mode=query.get("judging_mode"),
         players=int(query["players"]) if "players" in query else None,
-        tag=query.get("tag"), sort=query.get("sort", "newest"))
+        tag=query.get("tag"), sort=query.get("sort", "newest"),
+        limit=int(query.get("limit", "50")), offset=int(query.get("offset", "0")),
+        official_only=official_only)
     return web.json_response(data)
 
 

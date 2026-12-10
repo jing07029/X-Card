@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "X-Card · 自由牌桌",
+  "short_name": "X-Card",
+  "description": "局域网联机牌桌、原创卡面与自由规则",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0c261f",
+  "theme_color": "#0c261f",
+  "icons": [
+    {
+      "src": "/assets/base_deck/back.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "联机牌桌",
+      "url": "/#table"
+    },
+    {
+      "name": "卡面工坊",
+      "url": "/#studio"
+    }
+  ]
+}
