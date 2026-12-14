@@ -143,9 +143,9 @@ def test_health_metadata_static_cors_errors(tmp_path):
 def test_frontend_static_modules(tmp_path):
     async def scenario():
         async with client_for(tmp_path) as client:
-            paths = ["/", "/manifest.json", "/css/styles.css", *[
+            paths = ["/", "/manifest.json", "/css/styles.css", "/css/atelier.css", "/css/table.css", *[
                 f"/js/{name}.js" for name in (
-                    "main", "api", "card-renderer", "table-view", "card-studio",
+                    "main", "api", "card-renderer", "table-view", "table-motion", "card-studio",
                     "rule-editor", "community-view", "pattern-matcher", "profile-view")]]
             for path in paths:
                 async with client.get(path) as response:

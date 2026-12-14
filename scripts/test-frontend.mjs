@@ -21,6 +21,7 @@ export async function runFrontendRegressions(root) {
       this.classList = {add:(...keys) => keys.forEach(k => toggle(k,true)),
         remove:(...keys) => keys.forEach(k => toggle(k,false)), toggle, contains:key => tokens().has(key)};
     }
+    prepend(...nodes) { this.children.unshift(...nodes); }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes.map(n => n instanceof Element ? n : String(n)); }
     setAttribute(key, value) { this[key] = value; }
@@ -84,6 +85,7 @@ export async function runFrontendRegressions(root) {
   Object.assign(context, await load('card-renderer', 'KINDS,renderCard,renderCardBack,previewCard,resolveFaceURL'));
   Object.assign(context, await load('pattern-matcher', 'evaluatePlay,canBeat,smartSelectFromSweep,PATTERN_LABELS'));
   Object.assign(context, await load('profile-view', 'ProfileView'));
+  Object.assign(context, await load('table-motion', 'captureTable,cancel,flyOut'));
   Object.assign(context, await load('table-view', 'TableView,PATTERNS'));
   Object.assign(context, await load('rule-editor', 'RuleEditor,DEFAULT_RULE'));
   Object.assign(context, await load('card-studio', 'CardStudio'));
@@ -593,8 +595,86 @@ export async function runFrontendRegressions(root) {
   await networkTable.copyInvite('ABCD');assert.equal(copied,'https://fresh.example/?room=ABCD');
   networkApp.serverInfo={public_url:null};assert.equal(networkTable.inviteURL('ABCD'),'http://localhost:8000/?room=ABCD');
   const css=await readFile(`${root}/static/css/styles.css`,'utf8');
-  assert.match(css,/\.opponent\.eliminated,\.opponent\.eliminated:not\(\.current-turn\)\{opacity:\.56\}/);
-  assert.match(css,/\.played-cards\{padding:38px 22px 24px\}/);
+  assert.match(css,/\.opponent\.eliminated \.opponent-info\s*\{[^}]*border-style:dashed/);
+  assert.doesNotMatch(css,/\.opponent\.eliminated\s*\{[^}]*opacity:/);
+  const materials=await readFile(`${root}/static/css/atelier.css`,'utf8');
+  const layout=await readFile(`${root}/static/css/table.css`,'utf8');
+  assert.match(layout,/\.played-cards\s*\{[^}]*overflow-x:auto[^}]*padding:/);
+  assert.match(materials,/\.xcard-art-window\s*\{[^}]*position:absolute[^}]*inset:0;[^}]*overflow:hidden/);
+  assert.match(materials,/\.xcard-art-img[^{]*\{[^}]*width:100%[^}]*height:100%[^}]*object-fit:cover/);
+  assert.match(materials,/\.xcard-art-window::after\s*\{[^}]*at 0% 0%[^}]*at 100% 100%/);
+  assert.match(materials,/\.xcard-corner-br\s*\{[^}]*rotate\(180deg\)/);
+  assert.doesNotMatch(css+materials+layout,/\.xcard-corner-(tr|bl)\b/);
+  for(const kind of context.KINDS){
+    const card=context.renderCard(context.previewCard(kind),{facesMap:{[kind]:'/uploads/card_faces/pack/test.webp'}});
+    const art=card.querySelector('.xcard-art-window');
+    assert.equal(art.querySelector('img').src,'/uploads/card_faces/pack/test.webp');
+    assert.equal(card.querySelectorAll('.xcard-corner').length,2);
+    assert.equal(card.querySelector('.xcard-corner-tr'),null);
+    assert.equal(card.querySelector('.xcard-corner-bl'),null);
+    for(const corner of ['tl','br']){
+      const index=card.querySelector('.xcard-corner-'+corner);
+      assert.ok(index && !art.contains(index));
+      assert.equal(index.textContent,kind==='SJ'?'小王★':kind==='BJ'?'大王★':kind+'♠');
+    }
+  }
+  // History outlives the player and their custom face pack.
+  let historyBody;
+  context.modal=(_, ...content)=>{historyBody=el('div',{},...content);};
+  dragTable.lastTrick=[{player_id:'gone',cards:[sweepCards[0]],evaluated:{pattern_type:'single'}}];
+  dragTable.historyModal({...handState,table_plays:[]});
+  assert.match(historyBody.querySelector('.record-row').textContent,/玩家 · /);
+  assert.equal(historyBody.querySelector('img').src,'/assets/base_deck/3.svg');
+  context.modal=apiModule.modal;
+
+  const drawState={...handState,bottom_cards:[],draw_pile_count:2,
+    rule:{...manualRule,dealing:{...manualRule.dealing,allow_manual_draw:true}}};
+  const stock=dragTable.piles(drawState,me).querySelector('.draw-stack');
+  const draw=dragTable.hand(drawState,me,true,false).querySelectorAll('button').find(b=>b.textContent==='摸牌');
+  assert.equal(stock.dataset.focus,'action-draw_card-stock');
+  assert.equal(draw.dataset.focus,'action-draw_card-hand');
+
+  // Log events preserve body-level flights until the next full render.
+  document.body=new Element('body');
+  let cancelled=0;
+  const back=context.renderCardBack();
+  back.animate=()=>({cancel:()=>cancelled++});
+  back.remove=()=>{document.body.children=document.body.children.filter(n=>n!==back);};
+  context.flyOut(back,back.getBoundingClientRect(),[],150);
+  dragApp.state.room=sweepState;
+  dragTable.drawerOpen=true;
+  dragTable.drawerTab='log';
+  dragRoot.replaceChildren(dragTable.drawer(sweepState));
+  const log=dragRoot.querySelector('.action-log');
+  dragApp.dispatchEvent(new Event('room-message',{detail:{type:'event',event:{kind:'player_left',message:'Player left'}}}));
+  assert.equal(dragRoot.querySelector('.action-log'),log);
+  assert.match(log.textContent,/Player left/);
+  assert.ok(document.body.contains(back));
+  dragTable.render();
+  assert.equal(cancelled,1);
+  assert.ok(!document.body.contains(back));
+  context.cancel();
+  assert.equal(cancelled,1);
+
+  // Hidden hands only render backs. Check the clockwise mapping from a non-host seat.
+  for(const n of [2,3,4]){
+    const players=Array.from({length:n},(_,i)=>({...me,seat_index:i,player_id:'s'+i,
+      hand_count:5,hand:i===1?sweepCards:undefined,nickname:'Seat '+i}));
+    const plays=players.map((p,i)=>({player_id:p.player_id,cards:[sweepCards[i]],evaluated:{pattern_type:'single'}}));
+    const state={...handState,players,rule:{...manualRule,bidding:{enabled:false}},bottom_cards:[],bottom_cards_count:0,
+      table_plays:[plays[0],...plays],current_turn_player_id:'s1'};
+    const game=dragTable.game(state,players[1],false);
+    assert.equal(game.querySelectorAll('.play-zone').length,n);
+    assert.equal(game.querySelectorAll('.opponent-fan .xcard-back').length,5*(n-1));
+    assert.equal(game.querySelector('.play-bottom').dataset.player,'s1');
+    assert.equal(game.querySelector('.current-play').dataset.player,'s'+(n-1));
+    const positions=n===2?['top']:n===3?['right','left']:['right','top','left'];
+    positions.forEach((pos,i)=>{
+      const id='s'+((i+2)%n);
+      assert.equal(game.querySelector('.seat-'+pos).dataset.player,id);
+      assert.equal(game.querySelector('.play-'+pos).dataset.player,id);
+    });
+  }
   assert.match(css,/\.hand-scroll\.scroll-mode[^}]*touch-action:pan-x pan-y/);
   console.log('Milestone B: patterns, drag, identity, drafts, timing and tunnels passed; slowest sweep '+slowest.toFixed(2)+'ms');
   return 'Frontend regressions passed';

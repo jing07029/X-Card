@@ -8,8 +8,8 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0c261f",
-  "theme_color": "#0c261f",
+  "background_color": "#f4f7fd",
+  "theme_color": "#4f6ef7",
   "icons": [
     {
       "src": "/assets/base_deck/back.svg",

@@ -1,6 +1,17 @@
 import {api,store,el,button,badge,field,select,title,copy,modal,renderAvatar,timerLabel} from './api.js';
 import {renderCard,renderCardBack,previewCard} from './card-renderer.js';
 import {evaluatePlay,canBeat,smartSelectFromSweep} from './pattern-matcher.js';
+import {captureTable,cancel} from './table-motion.js';
+
+// Normalised fan positions use CSS rotate/translate so lift and flight transforms remain independent.
+function fan(cards,spread) {
+  const n=Math.max(1,cards.length-1);
+  cards.forEach((card,i)=>{
+    const t=cards.length===1?0:(2*i/n-1);
+    card.style.cssText='--tilt:'+t*Math.min(spread,n*2)+'deg;--dip:'+t*t*Math.min(6,n*2)+'px;--gaps:'+n;
+  });
+  return cards;
+}
 export const PATTERNS = {single:'单张',pair:'对子',triple:'三张',triple_single:'三带一',triple_pair:'三带二',straight:'顺子',double_straight:'连对',airplane:'飞机',airplane_single:'飞机带单',airplane_pair:'飞机带对',four_two_single:'四带二单',four_two_pair:'四带两对',bomb:'炸弹',rocket:'王炸',any:'自由出牌'};
 const ROLES = {landlord:'地主',peasant:'农民',player:'玩家'};
 const PHASES = {lobby:'等待开局',bidding:'叫分中',playing:'对局中',finished:'已结束'};
@@ -8,12 +19,17 @@ const CONNECTIONS = {connected:'已连接',connecting:'正在连接',reconnectin
 export class TableView {
   constructor(root,app) {
     this.root = root; this.app = app; this.selected = new Set(); this.smartNotice='';this.dragSelect=true; this.rooms = []; this.urls = []; this.chat = new Map(); this.chatDraft = ''; this.events = []; this.showOtherFaces = true; this.drawerOpen = false; this.drawerTab = 'chat'; this.entry = {joinCode:new URLSearchParams(location.search).get('room')?.toUpperCase() || '',createCode:'',ruleId:'doudizhu'};
-    app.addEventListener('change',event=>{if(event.detail.includes('serverInfo')){this.serverInfo=app.state.serverInfo;this.urls=this.serverInfo?.urls||[];}if(event.detail.some(k=>['room','packs','packId','rules','session','connection','savedSession','profile','serverInfo'].includes(k))) this.render();});
+    app.addEventListener('change',event=>{if(event.detail.includes('serverInfo')){this.serverInfo=app.state.serverInfo;this.urls=this.serverInfo?.urls||[];}if(event.detail.some(k=>['room','packs','packId','rules','session','connection','savedSession','profile','serverInfo'].includes(k))) this.render();if(event.detail.includes('tab')&&app.state.tab==='table')window.requestAnimationFrame?.(()=>this.updateHandScrollControls());});
     app.addEventListener('room-message',event=>{
       const m = event.detail;
       if(m.type === 'hint') { this.smartNotice='';this.selected = new Set(m.card_ids); this.updateSelection(); app.toast(m.card_ids.length ? '已选中推荐出牌，可直接打出' : '暂无可压过的牌，请选择过牌'); }
       if(m.type === 'chat_message') {this.chat.set(m.message.id,m.message); this.trimChat(); this.render();}
-      if(m.type === 'event') {this.events.push(m.event); this.events = this.events.slice(-60); if(this.drawerOpen && this.drawerTab === 'log') this.render();}
+      if(m.type === 'event') {
+        this.events.push(m.event);
+        this.events = this.events.slice(-60);
+        if(this.drawerOpen && this.drawerTab === 'log' && app.state.room)
+          this.root.querySelector('.action-log')?.replaceChildren(...this.logItems(app.state.room));
+      }
     });
     this.refreshTimer = setInterval(()=>{if(!app.state.room && app.state.tab === 'table' && !document.hidden) app.run(()=>this.loadRooms());},15000);
     window.addEventListener?.('resize',()=>this.updateHandScrollControls());
@@ -22,7 +38,7 @@ export class TableView {
   async loadEntryData() { await Promise.all([this.loadRooms(),this.app.refreshServerInfo()]); }
   async loadRooms() { this.rooms = (await api.rooms()).items; const list = this.root.querySelector('#active-rooms'); if(list) list.replaceChildren(...this.roomRows()); }
   action(type,data = {},trigger) { if(['play_cards','pass_turn','restart_game','request_hint','deal_round'].includes(type)){this.smartNotice='';this.updateSelection();}return this.app.run(()=>this.app.send(type,type === 'play_cards' ? {card_ids:[...this.selected]} : data),trigger); }
-  act(text,type,data = {},style = 'btn',disabled = false) {return button(text,event=>this.action(type,data,event.currentTarget),style,{dataset:{focus:'action-'+type+'-'+JSON.stringify(data)},disabled:disabled || this.app.state.connection !== 'connected'});}
+  act(text,type,data = {},style = 'btn',disabled = false,focus = 'action-'+type+'-'+JSON.stringify(data)) {return button(text,event=>this.action(type,data,event.currentTarget),style,{dataset:{focus},disabled:disabled || this.app.state.connection !== 'connected'});}
   copy(text) { return this.app.run(async()=>{await copy(text); this.app.toast('已复制');}); }
   packSelect(value,onchange) { return select(this.app.state.packs.map(p=>[p.id,p.name]),value,onchange,{'aria-label':'卡面套装',dataset:{focus:'pack-select'}}); }
   rulesSelect(value,onchange,currentRule) {
@@ -34,6 +50,7 @@ export class TableView {
   trimChat() { while (this.chat.size > 50) this.chat.delete(this.chat.keys().next().value); }
   render() {
     this.cancelSweep?.();
+    cancel();
     const active = document.activeElement; const focusKey = this.root.contains(active) ? active.dataset.focus : null; const selection = focusKey && typeof active.selectionStart === 'number' ? [active.selectionStart,active.selectionEnd] : null;
     const oldHandScroll = this.root.querySelector('.hand-scroll')?.scrollLeft || 0;
     const state = this.app.state.room;
@@ -46,13 +63,28 @@ export class TableView {
       if (this.round && (round.deals !== this.round.deals || round.actions < this.round.actions || ['bidding','playing'].includes(round.phase) && !['bidding','playing'].includes(this.round.phase))) {this.selected.clear();this.smartNotice='';}
       this.round = round;
       for(const m of state.chat_history) this.chat.set(m.id,m); this.trimChat(); const mine = state.players.find(p=>p.player_id === this.app.state.session?.playerId); const ids = new Set(mine?.hand?.map(c=>c.id)); this.selected = new Set([...this.selected].filter(id=>ids.has(id))); }
+    const previous=this.previousState;
+    const sameRoom=state && previous && previous.room_code===state.room_code;
+    const redeal=sameRoom && (['lobby','finished'].includes(previous.phase) && ['bidding','playing'].includes(state.phase)
+      || state.action_log.slice(previous.action_log.length).some(e=>e.action==='deal'));
+    if(!sameRoom||redeal||state.phase==='lobby')this.lastTrick=null;
+    else if(previous.table_plays?.length && !state.table_plays.length)this.lastTrick=previous.table_plays;
+    if(sameRoom && state!==previous && !redeal){
+      const result=state.action_log.slice(previous.action_log.length).find(e=>e.action==='vote_resolved')?.vote;
+      if(result){
+        const outcome=result.status==='passed' ? (result.verdict==='win'?'获胜':'已淘汰') : result.status==='rejected'?'表决未通过':'表决已取消';
+        this.app.toast(this.playerName(state,result.target_player_id)+' · '+outcome,'verdict');
+      }
+    }
+    const animate=captureTable(this.root,previous,state,redeal);
+    this.previousState=state;
     this.root.replaceChildren(state ? this.renderRoom(state) : this.renderEntry());
-    if(sameRoomAndPhase && typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo({top:prevScrollY,behavior:'instant'});
+    if(this.app.state.tab==='table')window.scrollTo?.({top:sameRoomAndPhase?prevScrollY:0,behavior:'instant'});
     this.prevPhase = state?.phase;
     if(focusKey) {const target = [...this.root.querySelectorAll('[data-focus]')].find(n=>n.dataset.focus === focusKey); if(target) {target.focus({preventScroll:true}); if(selection) target.setSelectionRange?.(...selection);} }
     const hand = this.root.querySelector('.hand-scroll'); if(hand) hand.scrollLeft = oldHandScroll;
     const chat = this.root.querySelector('.chat-messages'); if(chat) chat.scrollTop = chat.scrollHeight;
-    this.bindSweep();this.updateSelection();this.syncCountdown();
+    this.bindSweep();this.updateSelection();this.syncCountdown();animate?.();
   }
   networkPanel() {
     const info=this.app.serverInfo||this.serverInfo;
@@ -60,7 +92,7 @@ export class TableView {
     const links=(heading,urls)=>urls?.length?el('div',{},el('strong',{},heading),urls.map(url=>el('div',{class:'row wrap network-link'},el('a',{href:url,target:'_blank',rel:'noopener'},url),button('复制',()=>this.copy(url),'btn btn-small')))):null;
     const tunnel=info.tunnel;
     const status={starting:'正在启动公网隧道…',running:'公网隧道运行中',error:'公网隧道启动失败',off:'公网隧道未开启'};
-    return el('section',{class:'panel network-panel'},tunnel&&el('div',{class:'tunnel-status',role:'status'},el('strong',{},status[tunnel.status]||tunnel.status),tunnel.provider&&badge(tunnel.provider),tunnel.error&&el('p',{class:'error-text'},tunnel.error+'；请检查网络与隧道程序，或使用 --public-url 指定可访问地址后重启。')),info.public_url&&el('div',{class:'public-url-banner'},el('h3',{},'🌍 公网联机地址（全球任意地点可访问）'),links('',[info.public_url])),links('真实局域网地址',info.lan_urls),info.virtual_nics_filtered?.length>0&&badge('已自动过滤虚拟/VPN网卡 ('+info.virtual_nics_filtered.join(', ')+')'),links('异地组网地址 · Tailscale / ZeroTier',info.vpn_mesh_urls),links('本机访问',info.local_urls),!info.public_url&&el('details',{},el('summary',{},'🌐 想在任意地点跨网联机？（不受 VPN / 虚拟网卡影响）'),el('p',{class:'small muted'},'一键自动开启公网穿透，隧道直连 127.0.0.1 绕开本机 VPN/虚拟网卡，自动使用 cloudflared 或 Windows 自带 ssh。'),['python run.py --tunnel auto','python run.py --public-url https://你的域名'].map(command=>el('div',{class:'row wrap'},el('code',{},command),button('复制命令',()=>this.copy(command),'btn btn-small')))));
+    return el('details',{class:'panel network-panel',open:!!(info.public_url||tunnel?.status==='failed'||tunnel?.status==='starting')},el('summary',{},'联机地址与网络设置'),tunnel&&el('div',{class:'tunnel-status',role:'status'},el('strong',{},status[tunnel.status]||tunnel.status),tunnel.provider&&badge(tunnel.provider),tunnel.error&&el('p',{class:'error-text'},tunnel.error+'；请检查网络与隧道程序，或使用 --public-url 指定可访问地址后重启。')),info.public_url&&el('div',{class:'public-url-banner'},el('h3',{},'🌍 公网联机地址（全球任意地点可访问）'),links('',[info.public_url])),links('真实局域网地址',info.lan_urls),info.virtual_nics_filtered?.length>0&&badge('已自动过滤虚拟/VPN网卡 ('+info.virtual_nics_filtered.join(', ')+')'),links('异地组网地址 · Tailscale / ZeroTier',info.vpn_mesh_urls),links('本机访问',info.local_urls),!info.public_url&&el('details',{},el('summary',{},'🌐 想在任意地点跨网联机？（不受 VPN / 虚拟网卡影响）'),el('p',{class:'small muted'},'一键自动开启公网穿透，隧道直连 127.0.0.1 绕开本机 VPN/虚拟网卡，自动使用 cloudflared 或 Windows 自带 ssh。'),['python run.py --tunnel auto','python run.py --public-url https://你的域名'].map(command=>el('div',{class:'row wrap'},el('code',{},command),button('复制命令',()=>this.copy(command),'btn btn-small')))));
   }
   identity(player,size='md') {
     return button('',()=>this.app.run(()=>this.playerModal(player)),'player-identity',{'aria-label':'查看 '+player.nickname+' 的个人名片',disabled:!player.profile_id});
@@ -85,11 +117,11 @@ export class TableView {
   }
   spotlight(s,me,opponents,positions) {
     if(s.phase==='finished')return null;
-    if(this.freePlay(s))return el('div',{class:'turn-spotlight free-play'},'✦ 自由桌面 · 任意玩家随时可操作');
+    if(this.freePlay(s))return el('div',{class:'turn-spotlight free-play'},'自由桌面 · 随时可操作');
     const id=this.activePlayer(s),p=s.players.find(p=>p.player_id===id);if(!p)return null;
     const mine=id===me?.player_id,verb=s.phase==='bidding'?'叫分':'出牌';
     const pos=positions[opponents.findIndex(p=>p.player_id===id)],direction={left:'← 左侧',top:'↑ 对家',right:'→ 右侧'}[pos];
-    return el('div',{class:'turn-spotlight'+(mine?' your-turn':'')},el('div',{class:'row wrap'},!mine&&renderAvatar(p,'sm'),el('strong',{},mine?'★ 轮到你'+verb:direction+' · 轮到【'+p.nickname+'】'+verb),this.timed(s)&&el('span',{class:'countdown-text spotlight-seconds'})),this.timed(s)&&el('div',{class:'turn-progress'},el('span',{class:'countdown-bar'})));
+    return el('div',{class:'turn-spotlight'+(mine?' your-turn':'')},el('div',{class:'row wrap'},el('strong',{},mine?'★ 轮到你'+verb:direction+' · '+p.nickname+' '+verb),this.timed(s)&&el('span',{class:'countdown-text spotlight-seconds'})),this.timed(s)&&el('div',{class:'turn-progress'},el('span',{class:'countdown-bar'})));
   }
   syncCountdown() {
     clearInterval(this.countdownTimer);this.countdownTimer=null;
@@ -198,19 +230,22 @@ export class TableView {
     const preview = el('div',{class:'mini-pack-preview'},renderCard(previewCard('A'),{size:'xs',facesMap:pack?.faces}),renderCard(previewCard('K','hearts'),{size:'xs',facesMap:pack?.faces}));
     const profile = el('div',{class:'profile-bar panel'},renderAvatar(app.state.profile||{nickname:app.state.nickname}),field('玩家昵称',nickname),field('本局的卡面',this.packSelect(app.state.packId,e=>{store.setPack(e.target.value); app.patch({packId:e.target.value}); this.render();})),preview,el('span',{class:'muted profile-tip'},'带上自己的牌面入座'));
     const createCode = el('input',{value:this.entry.createCode,placeholder:'自动生成 / 自定义 4–8 位',maxLength:8,pattern:'[A-Za-z0-9]{4,8}',dataset:{focus:'create-code'},oninput:e=>{this.entry.createCode=e.target.value=e.target.value.toUpperCase();}});
-    const create = el('form',{class:'panel entry-panel',onsubmit:e=>{e.preventDefault(); app.run(()=>app.createRoom({rule_id:this.entry.ruleId,...(this.entry.createCode ? {room_code:this.entry.createCode} : {})}),e.submitter);}},el('div',{class:'panel-number'},'01 / HOST'),el('h2',{},'开一桌，等朋友'),el('p',{class:'muted'},'选一种玩法，邀请熟悉的人。'),field('游戏规则',this.rulesSelect(this.entry.ruleId,e=>this.entry.ruleId=e.target.value)),field('房间号（可选）',createCode),el('button',{class:'btn btn-gold btn-wide',type:'submit'},'创建房间',el('span',{},'↗')));
+    const create = el('form',{class:'panel entry-panel',onsubmit:e=>{e.preventDefault(); app.run(()=>app.createRoom({rule_id:this.entry.ruleId,...(this.entry.createCode ? {room_code:this.entry.createCode} : {})}),e.submitter);}},el('div',{class:'panel-number'},'01 / HOST'),el('h2',{},'创建牌桌'),el('p',{class:'muted'},'选择玩法，开桌后可复制邀请链接。'),field('游戏规则',this.rulesSelect(this.entry.ruleId,e=>this.entry.ruleId=e.target.value)),field('房间号（可选）',createCode),el('button',{class:'btn btn-gold btn-wide',type:'submit'},'创建房间',el('span',{},'↗')));
     const joinCode = el('input',{class:'room-code-input',value:this.entry.joinCode,placeholder:'例如 XC2026',maxLength:8,minLength:4,pattern:'[A-Za-z0-9]{4,8}',required:true,autocomplete:'off',dataset:{focus:'join-code'},oninput:e=>{this.entry.joinCode=e.target.value=e.target.value.toUpperCase();}});
-    const join = el('form',{class:'panel entry-panel join-panel',onsubmit:e=>{e.preventDefault(); app.run(()=>app.joinRoom(this.entry.joinCode),e.submitter);}},el('div',{class:'panel-number'},'02 / JOIN'),el('h2',{},'朋友在等你'),el('p',{class:'muted'},'输入同一房间号，加入同一张牌桌。'),field('房间号',joinCode),el('p',{class:'small muted'},'同一 Wi-Fi，无需账号，即刻开玩。'),el('button',{class:'btn btn-outline btn-wide',type:'submit'},'加入房间',el('span',{},'→')));
+    const join = el('form',{class:'panel entry-panel join-panel',onsubmit:e=>{e.preventDefault(); app.run(()=>app.joinRoom(this.entry.joinCode),e.submitter);}},el('div',{class:'panel-number'},'02 / JOIN'),el('h2',{},'加入牌桌'),el('p',{class:'muted'},'输入朋友分享的房间号。'),field('房间号',joinCode),el('p',{class:'small muted'},'房间号为 4–8 位字母或数字。'),el('button',{class:'btn btn-outline btn-wide',type:'submit'},'加入房间',el('span',{},'→')));
     const saved = app.state.savedSession;
     const resume = saved && el('div',{class:'resume-banner'},el('span',{},'↻  上次的座位仍为你保留 · ' + saved.roomCode),button('回到原座位 / 重连房间 ' + saved.roomCode,e=>app.run(()=>app.resume(saved),e.currentTarget),'btn btn-small'),button('忽略 / 清除',()=>{store.clearSession(); app.patch({savedSession:null});},'btn btn-ghost btn-small'));
-    return el('div',{class:'page entry-page'},el('div',{class:'entry-hero'},title('YOUR TABLE. YOUR RULES.','好朋友，来一局。','经典玩法，自由规则，或是独一无二的卡面。一张牌桌，装下所有灵感。'),el('div',{class:'hero-cards','aria-hidden':'true'},renderCard(previewCard('K'),{size:'lg'}),renderCard(previewCard('A','hearts'),{size:'lg'}),el('span',{class:'hero-spark'},'✦'))),resume,profile,el('div',{class:'entry-grid'},create,join),this.networkPanel(),el('section',{class:'panel'},el('div',{class:'section-heading'},el('div',{},el('div',{class:'eyebrow'},'OPEN TABLES'),el('h2',{},'正在等人的牌桌')),button('↻ 刷新',e=>app.run(()=>this.loadRooms(),e.currentTarget),'btn btn-small')),el('div',{id:'active-rooms'},this.roomRows())));
+    return el('div',{class:'page entry-page'},el('div',{class:'entry-hero felt'},
+      title('X-CARD   /   THE OPEN TABLE','好朋友，来一局。','2–4 人联机  ·  斗地主与自定义玩法'),
+      el('div',{class:'hero-cards','aria-hidden':'true'},renderCardBack({size:'lg'}),
+        renderCard(previewCard('K','hearts'),{size:'lg'}),renderCard(previewCard('A'),{size:'lg'}),el('span',{class:'hero-spark'},'✦'))),resume,profile,el('div',{class:'entry-grid'},create,join),this.networkPanel(),el('section',{class:'panel'},el('div',{class:'section-heading'},el('div',{},el('div',{class:'eyebrow'},'OPEN TABLES'),el('h2',{},'正在等人的牌桌')),button('↻ 刷新',e=>app.run(()=>this.loadRooms(),e.currentTarget),'btn btn-small')),el('div',{id:'active-rooms'},this.roomRows())));
   }
   renderRoom(s) {
     const session = this.app.state.session;
     const me = s.players.find(p=>p.player_id === session?.playerId);
     const host = s.host_player_id === me?.player_id;
     const status = el('div',{class:'connection-bar ' + this.app.state.connection},el('span',{},'● ' + CONNECTIONS[this.app.state.connection]),this.app.state.connection === 'disconnected' && button('重新连接',e=>this.app.run(()=>this.app.resume(session),e.currentTarget),'btn btn-small'),this.app.state.connection === 'rejected' && button('返回入口',()=>{this.app.socket?.stop(); this.app.socket=null; this.app.patch({room:null,session:null});},'btn btn-small'));
-    return el('div',{class:'page room-page'},status,s.phase === 'lobby' ? this.waiting(s,me,host) : this.game(s,me,host),this.drawer(s));
+    return el('div',{class:'page room-page'+(s.phase==='lobby'?'':' in-game')},status,s.phase === 'lobby' ? this.waiting(s,me,host) : this.game(s,me,host),this.drawer(s));
   }
   leaveButton() {return button('离开房间',()=>{if(confirm('确定离开房间？进行中的座位会保留到本局结束。')) this.app.run(()=>this.app.leave());},'btn btn-ghost');}
   inviteURL(code) {
@@ -224,26 +259,108 @@ export class TableView {
     const need = Math.max(0,s.min_players-s.players.length);
     const unready = s.players.filter(p=>p.player_id !== s.host_player_id && !p.ready).length;
     const hint = need ? '还需要至少 ' + need + ' 名玩家' : unready ? '等待其他 ' + unready + ' 位玩家准备' : '所有人已就绪，随时开局';
-    return el('div',{},el('div',{class:'waiting-header'},title('THE GATHERING','把朋友请上桌。',s.rule.name),el('div',{class:'invite-code'},el('span',{class:'eyebrow'},'ROOM CODE'),el('strong',{},s.room_code),el('div',{class:'row wrap'},button('复制房间号',()=>this.copy(s.room_code),'btn btn-small'),button(this.serverInfo?.public_url?'复制公网邀请链接':'复制邀请链接',()=>this.copyInvite(s.room_code),'btn btn-small')))),el('div',{class:'waiting-layout'},el('section',{class:'waiting-seats felt'},Array.from({length:s.max_players},(_,i)=>{const p=s.players.find(p=>p.seat_index === i); const pack=this.app.state.packs.find(pack=>pack.id === p?.card_face_pack_id); return p ? el('article',{class:'waiting-seat panel'},el('div',{class:'row'},this.avatarLink(p),el('div',{},el('h3',{},this.nameLink(p),p.player_id === me?.player_id ? ' · 你' : ''),el('span',{class:'online-dot '+(p.connected?'online':'')},p.connected?'在线':'离线')),p.player_id === s.host_player_id && badge('房主','gold')),el('div',{class:'seat-pack'},renderCard(previewCard('A'),{size:'xs',facesMap:p.card_face_faces}),el('div',{},badge(p.ready?'已准备':'未准备',p.ready?'success':''),el('p',{class:'small muted'},pack?.name || (p.card_face_pack_id === 'base' ? '经典皇家牌面' : '自定义卡面包'))))) : el('article',{class:'waiting-seat empty-seat'},el('span',{class:'empty-plus'},'+'),el('p',{},'等待朋友入座'),el('small',{class:'muted'},'席位 0'+(i+1)));})),el('aside',{class:'panel waiting-controls'},el('div',{class:'eyebrow'},'TABLE SETTINGS'),el('h2',{},'开局之前'),host ? field('切换玩法',this.rulesSelect(s.rule_id,e=>{if(e.target.value) this.action('update_rule',{rule_id:e.target.value});},s.rule)) : el('p',{},s.rule.description),badge(timerLabel(s.rule),'gold'),field('切换卡面套装',this.packSelect(me?.card_face_pack_id,e=>this.app.run(()=>this.app.equip(e.target.value)))),el('div',{class:'divider'}),el('p',{class:'status-hint'},hint),host ? this.act('开始游戏 →','start_game',{},'btn btn-gold btn-wide',!!need || !!unready) : this.act(me?.ready?'取消准备':'准备，入座 ✓','set_ready',{ready:!me?.ready},me?.ready?'btn btn-wide':'btn btn-gold btn-wide'),this.leaveButton())),el('section',{class:'panel lobby-chat'},el('h2',{},'桌边聊聊'),this.chatBox(s,'chat-lobby-main')),this.networkPanel());
+    return el('div',{},el('div',{class:'waiting-header'},title('THE GATHERING','等待玩家入座',s.rule.name),el('div',{class:'invite-code'},el('span',{class:'eyebrow'},'ROOM CODE'),el('strong',{},s.room_code),el('div',{class:'row wrap'},button('复制房间号',()=>this.copy(s.room_code),'btn btn-small'),button(this.serverInfo?.public_url?'复制公网邀请链接':'复制邀请链接',()=>this.copyInvite(s.room_code),'btn btn-small')))),el('div',{class:'waiting-layout'},el('section',{class:'waiting-seats felt'},Array.from({length:s.max_players},(_,i)=>{const p=s.players.find(p=>p.seat_index === i); const pack=this.app.state.packs.find(pack=>pack.id === p?.card_face_pack_id); return p ? el('article',{class:'waiting-seat panel'},el('div',{class:'row'},this.avatarLink(p),el('div',{},el('h3',{},this.nameLink(p),p.player_id === me?.player_id ? ' · 你' : ''),el('span',{class:'online-dot '+(p.connected?'online':'')},p.connected?'在线':'离线')),p.player_id === s.host_player_id && badge('房主','gold')),el('div',{class:'seat-pack'},renderCard(previewCard('A'),{size:'xs',facesMap:p.card_face_faces}),el('div',{},badge(p.ready?'已准备':'未准备',p.ready?'success':''),el('p',{class:'small muted'},pack?.name || (p.card_face_pack_id === 'base' ? '经典皇家牌面' : '自定义卡面包'))))) : el('article',{class:'waiting-seat empty-seat'},el('span',{class:'empty-plus'},'+'),el('p',{},'等待朋友入座'),el('small',{class:'muted'},'席位 0'+(i+1)));})),el('aside',{class:'panel waiting-controls'},el('div',{class:'eyebrow'},'TABLE SETTINGS'),el('h2',{},'开局之前'),host ? field('切换玩法',this.rulesSelect(s.rule_id,e=>{if(e.target.value) this.action('update_rule',{rule_id:e.target.value});},s.rule)) : el('p',{},s.rule.description),badge(timerLabel(s.rule),'gold'),field('切换卡面套装',this.packSelect(me?.card_face_pack_id,e=>this.app.run(()=>this.app.equip(e.target.value)))),el('div',{class:'divider'}),el('p',{class:'status-hint'},hint),host ? this.act('开始游戏 →','start_game',{},'btn btn-gold btn-wide',!!need || !!unready) : this.act(me?.ready?'取消准备':'准备，入座 ✓','set_ready',{ready:!me?.ready},me?.ready?'btn btn-wide':'btn btn-gold btn-wide'),this.leaveButton())),el('section',{class:'panel lobby-chat'},el('h2',{},'桌边聊聊'),this.chatBox(s,'chat-lobby-main')),this.networkPanel());
   }
   faces(player) {return this.showOtherFaces || player?.player_id === this.app.state.session?.playerId ? player?.card_face_faces || {} : {};}
   playerName(s,id) {return s.players.find(p=>p.player_id === id)?.nickname || '玩家';}
   game(s,me,host) {
     const manual = s.rule.judging.mode === 'manual_judge';
-    const cards = s.bottom_cards.length ? s.bottom_cards.map(c=>renderCard(c,{size:'xs'})) : Array.from({length:s.bottom_cards_count},()=>renderCardBack({size:'xs'}));
-    const hud = el('section',{class:'table-hud panel'},el('div',{},el('div',{class:'row wrap'},el('strong',{class:'room-code-small'},s.room_code),badge(PHASES[s.phase],'gold'),el('strong',{},s.rule.name)),el('div',{class:'row wrap small'},badge(s.rule.dealing.mode === 'auto_deal'?'自动发牌':'人工摸牌'),badge(manual?'人工判定':'自动判定'),badge(timerLabel(s.rule),'gold'),el('span',{},'牌堆: '+s.draw_pile_count),el('span',{},'弃牌: '+s.discard_pile_count),s.rule.bidding.enabled && badge('底分 '+s.base_score+' × '+s.multiplier,'gold'))),el('div',{class:'bottom-tray'},el('span',{class:'small muted'},'底牌'),el('div',{class:'row tight'},cards.length ? cards : '—')),el('div',{class:'hud-actions'},field('显示他人自定义卡面',el('input',{type:'checkbox',checked:this.showOtherFaces,onchange:e=>{this.showOtherFaces=e.target.checked; this.render();}})),el('div',{class:'row wrap'},host && button('重置回大厅',()=>{if(confirm('结束当前对局并返回大厅？')) this.action('restart_game',{mode:'lobby'});},'btn btn-small'),this.leaveButton())));
-    const opponents = s.players.filter(p=>p.player_id !== me?.player_id).sort((a,b)=>((a.seat_index-(me?.seat_index||0)+s.players.length)%s.players.length)-((b.seat_index-(me?.seat_index||0)+s.players.length)%s.players.length));
-    const positions = s.players.length === 2 ? ['top'] : s.players.length === 3 ? ['right','left'] : ['right','top','left'];
-    const current = s.current_trick_play || s.table_plays.at(-1);
-    const center = el('div',{class:'table-center'},el('div',{class:'felt-brand'},'X · CARD',el('small',{},'THE OPEN TABLE')),s.phase === 'bidding' ? this.bidding(s,me) : current ? this.playDisplay(s,current) : el('div',{class:'empty-trick'},el('span',{},'♠'),el('p',{},manual?'自由桌面 · 随心出牌':'等待 '+this.playerName(s,s.current_turn_player_id)+' 出牌')),s.table_plays.length > 1 && el('div',{class:'play-history'},s.table_plays.slice(-4,-1).map(p=>el('div',{class:'history-play'},el('span',{},this.playerName(s,p.player_id)+' · '+(PATTERNS[p.evaluated.pattern_type] || p.evaluated.pattern_type)),el('div',{class:'mini-fan'},p.cards.map(c=>renderCard(c,{size:'xs',facesMap:this.faces(s.players.find(x=>x.player_id===p.player_id))})))))));
-    const table = el('section',{class:'game-table felt'},this.spotlight(s,me,opponents,positions),opponents.map((p,i)=>this.opponent(s,p,positions[i])),center);
-    return el('div',{},hud,table,s.active_vote && this.activeVote(s,me,host),s.phase === 'finished' && this.finished(s,host),this.hand(s,me,manual,host));
+    const opponents = s.players.filter(p=>p!==me).sort((a,b)=>a.seat_index-b.seat_index);
+    const next = opponents.findIndex(p=>p.seat_index>me?.seat_index);
+    if(next>0) opponents.push(...opponents.splice(0,next));
+    const positions = opponents.length===1 ? ['top'] : opponents.length===2 ? ['right','left'] : ['right','top','left'];
+    const seats = [...opponents,me].filter(Boolean);
+    const hud = el('section',{class:'table-hud panel'},
+      el('div',{class:'room-summary'},button('# '+s.room_code,()=>this.copy(s.room_code),'room-code-small',{title:'复制房间号'}),
+        el('strong',{title:s.rule.name},s.rule.name),badge(manual?(s.rule.judging.manual_vote_verdicts.length?'人工表决':'人工判定'):'自动判定','gold'),
+        s.rule.bidding.enabled && badge('底分 '+s.base_score+' × '+s.multiplier)),
+      this.spotlight(s,me,opponents,positions) || badge(PHASES[s.phase],'gold'),
+      el('div',{class:'hud-actions'},
+        button('出牌记录 · '+s.table_plays.length,()=>this.historyModal(s),'btn btn-small history-button',{title:'查看本轮出牌和上一轮弃牌'}),
+        button('牌桌设置',()=>this.settingsModal(s,host),'btn btn-small')));
+    // Each seat owns its latest public play. Earlier plays remain in the record.
+    const latest = new Map(s.table_plays.map(play=>[play.player_id,play]));
+    const table = el('section',{class:'game-table felt players-'+s.players.length+' phase-'+s.phase},
+      opponents.map((p,i)=>this.opponent(s,p,positions[i])),
+      seats.map((player,i)=>{
+        const play=latest.get(player.player_id);
+        return play && this.playDisplay(player,play,positions[i]||'bottom',play===s.table_plays.at(-1));
+      }),
+      this.piles(s,me),s.phase==='bidding' && this.bidding(s,me));
+    return el('div',{class:'match'},hud,table,
+      s.active_vote && this.activeVote(s,me,host),
+      s.phase==='finished' && this.finished(s,host),this.hand(s,me,manual,host));
+  }
+  settingsModal(s,host) {
+    const dialog=modal('牌桌设置',el('h3',{},s.rule.name),
+      el('p',{class:'row wrap'},badge(PHASES[s.phase]),badge(timerLabel(s.rule),'gold'),
+        badge(s.rule.dealing.mode==='auto_deal'?'自动发牌':'人工摸牌'),badge('牌堆 '+s.draw_pile_count),badge('弃牌 '+s.discard_pile_count)),
+      field('显示他人自定义卡面',el('input',{type:'checkbox',checked:this.showOtherFaces,onchange:e=>{this.showOtherFaces=e.target.checked;this.render();}})),
+      el('div',{class:'row wrap'},host && button('重置回大厅',()=>{
+        if(confirm('结束当前对局并返回大厅？')){dialog.close();this.action('restart_game',{mode:'lobby'});}
+      },'btn'),this.leaveButton()));
+    dialog.addEventListener('click',()=>{if(!this.app.state.room)dialog.close();});
+  }
+  historyModal(s) {
+    const records=(plays)=>plays.slice().reverse().map(play=>{
+      const player=s.players.find(p=>p.player_id===play.player_id);
+      return el('div',{class:'record-row'},el('strong',{},this.playerName(s,play.player_id)+' · '+(PATTERNS[play.evaluated.pattern_type]||play.evaluated.pattern_type)),
+        el('div',{class:'record-cards'},play.cards.map(c=>renderCard(c,{size:'sm',facesMap:player ? this.faces(player) : {}}))));
+    });
+    modal('出牌记录',el('p',{class:'muted'},'已收走 '+s.discard_pile_count+' 张 · 最新出牌在前'),
+      s.table_plays.length ? records(s.table_plays) : el('p',{},'本轮还没有出牌'),
+      !!this.lastTrick?.length && el('h3',{},'上一轮'),records(this.lastTrick||[]));
+  }
+  canDraw(s,me) {
+    const d=s.rule.dealing, mine=s.current_turn_player_id===me?.player_id;
+    return !!me && s.phase==='playing' && !me.eliminated && d.allow_manual_draw &&
+      (d.allow_draw_anytime||mine) && (d.mode!=='auto_deal'||mine||this.freePlay(s)) &&
+      (d.draw_limit_per_turn===null||me.draws_this_turn<d.draw_limit_per_turn) &&
+      (s.draw_pile_count>0||d.reshuffle_discard_when_empty&&s.discard_pile_count>0);
+  }
+  piles(s,me) {
+    const draw=s.rule.dealing.allow_manual_draw;
+    const stock=draw||s.draw_pile_count>0;
+    const deck=stock && this.act(draw?'摸牌':'牌堆','draw_card',{count:1},'draw-stack',!this.canDraw(s,me),'action-draw_card-stock');
+    if(deck){
+      deck.prepend(el('span',{class:'stock'},Array.from({length:Math.min(s.draw_pile_count,4)},()=>renderCardBack({size:'sm'}))));
+      deck.append(' · '+s.draw_pile_count);
+    }
+    const bottom=s.bottom_cards.length ? s.bottom_cards.map(c=>renderCard(c,{size:'sm'}))
+      : Array.from({length:s.bottom_cards_count},()=>renderCardBack({size:'sm'}));
+    return el('div',{class:'table-center'},
+      !stock && !bottom.length && el('div',{class:'felt-brand'},'♠',el('small',{},'X • CARD')),
+      deck,bottom.length>0 && el('div',{class:'bottom-tray'},el('div',{class:'bottom-cards'},bottom),'底牌 · '+bottom.length));
   }
   opponent(s,p,position) {
-    const turn = this.activePlayer(s) === p.player_id && !this.freePlay(s);
-    return el('article',{class:'opponent seat-'+position+(turn?' current-turn':'')+(p.eliminated?' eliminated':'')},el('div',{class:'opponent-info'},this.avatarLink(p,'sm'),el('div',{},this.nameLink(p),el('div',{class:'row tight wrap'},el('span',{class:'online-dot '+(p.connected?'online':''),'aria-label':p.connected?'在线':'离线'}),badge(ROLES[p.role],p.role==='landlord'?'gold':''),badge('余 '+p.hand_count+' 张'))),turn && this.countdownRing(s)),el('div',{class:'row wrap tight'},turn && badge('当前回合','turn-badge'),p.passed && badge('已过'),p.eliminated && badge('已淘汰','danger'),p.won && badge('获胜','gold')),el('div',{class:'opponent-fan '+(p.hand?'revealed':'')},p.hand ? p.hand.map(c=>renderCard(c,{size:'sm',facesMap:this.faces(p)})) : Array.from({length:Math.min(p.hand_count,8)},()=>renderCardBack({size:'xs'}))));
+    const turn=this.activePlayer(s)===p.player_id && !this.freePlay(s);
+    const status=this.seatStatus(s,p);
+    const cards=p.hand ? p.hand.map(c=>renderCard(c,{size:'sm',facesMap:this.faces(p)}))
+      : Array.from({length:Math.min(p.hand_count,8)},()=>renderCardBack({size:'xs'}));
+    return el('article',{class:'opponent seat-'+position+(turn?' current-turn':'')+(p.eliminated?' eliminated':''),dataset:{player:p.player_id}},
+      el('div',{class:'opponent-info'},this.avatarLink(p,'sm'),
+        el('div',{class:'seat-id'},this.nameLink(p),el('div',{class:'seat-role'+(p.role==='landlord'?' landlord':'')},
+          el('span',{class:'online-dot '+(p.connected?'online':''),'aria-label':p.connected?'在线':'离线'}),
+          ROLES[p.role],turn && !this.timed(s) && ' · 思考中')),turn && this.countdownRing(s)),
+      el('div',{class:'opponent-pack'},
+        el('div',{class:'opponent-fan'+(p.hand?' revealed':'')},fan(cards,p.hand?2:13)),
+        badge(p.hand_count+' 张','remaining'+(p.hand_count<=3?' low':''))),
+      status);
   }
-  playDisplay(s,p) {const key=p.cards.map(c=>c.id).join('|');const fresh=this.lastPlayKey!==key;this.lastPlayKey=key;return el('div',{class:'current-play'},el('div',{class:'play-caption'},el('strong',{},this.playerName(s,p.player_id)),badge(PATTERNS[p.evaluated.pattern_type] || p.evaluated.pattern_type,'gold')),el('div',{class:'played-cards'+(fresh?' new-play':'')},p.cards.map(c=>renderCard(c,{size:'sm',facesMap:this.faces(s.players.find(x=>x.player_id===p.player_id))}))));}
+  seatStatus(s,p) {
+    const vote=s.active_vote;
+    return el('div',{class:'seat-status'},
+      p.passed && badge('不出'),p.eliminated && badge('已淘汰','danger'),p.won && badge('获胜','gold'),
+      vote && (vote.target_player_id===p.player_id ? badge('表决中','gold') :
+        vote.votes[p.player_id]==='agree' ? badge('✓ 赞成','success') : badge('待表态')));
+  }
+  playDisplay(player,play,position,current) {
+    const cards=play.cards.map(c=>renderCard(c,{size:'sm',facesMap:this.faces(player)}));
+    return el('div',{class:'play-zone play-'+position+(current?' current-play':''),dataset:{player:player.player_id}},
+      el('div',{class:'play-caption'},el('strong',{},position==='bottom'?'你':player.nickname),
+        el('span',{},(PATTERNS[play.evaluated.pattern_type]||play.evaluated.pattern_type)+' · '+cards.length)),
+      el('div',{class:'played-cards'},fan(cards,5)));
+  }
   bidding(s,me) {
     const b = s.bidding_state;
     if(!b) return null;
@@ -252,13 +369,43 @@ export class TableView {
   }
   hand(s,me,manual,host) {
     if(!me) return el('p',{},'未找到当前座位，请重新连接。');
-    const playing = s.phase === 'playing';
-    const myTurn = s.current_turn_player_id === me.player_id;
-    const enforce = !manual || s.rule.judging.turn_enforced || !s.rule.judging.manual_turn_free_play;
-    const canAct = playing && !me.eliminated && (!enforce || myTurn);
-    const d = s.rule.dealing;
-    const drawable = playing && !me.eliminated && (d.allow_draw_anytime || myTurn) && (d.mode !== 'auto_deal' || !enforce || myTurn) && (d.draw_limit_per_turn === null || me.draws_this_turn < d.draw_limit_per_turn) && (s.draw_pile_count > 0 || d.reshuffle_discard_when_empty && s.discard_pile_count > 0);
-    return el('section',{class:'hand-panel panel'+(this.activePlayer(s)===me.player_id&&!this.freePlay(s)?' your-turn':'')},el('div',{class:'hand-heading'},button(this.dragSelect===false?'滚动手牌':'滑选牌',()=>{this.dragSelect=this.dragSelect===false;this.render();},'btn hand-mode-pill',{'aria-label':'切换滑选牌 / 滚动手牌','aria-pressed':String(this.dragSelect!==false)}),el('div',{class:'row wrap'},this.avatarLink(me,'sm'),this.activePlayer(s)===me.player_id&&this.countdownRing(s),this.nameLink(me),el('span',{class:'small muted'},'你'),badge(ROLES[me.role],me.role==='landlord'?'gold':''),badge(me.hand_count+' 张'),me.eliminated && badge('已淘汰','danger'),myTurn && playing && badge('当前轮到你出牌','turn-badge')),el('div',{class:'selection-summary'},el('span',{class:'small muted selection-count'},'已选 '+this.selected.size+' 张'),el('span',{class:'selected-pattern',hidden:true,role:'status','aria-live':'polite'}),el('span',{class:'smart-selection-notice',role:'status'},this.smartNotice||''))),el('div',{class:'hand-scroll-controls'},button('‹ 向左滑动手牌',()=>this.scrollHand(-1),'btn btn-small'),button('向右滑动手牌 ›',()=>this.scrollHand(1),'btn btn-small')),el('div',{class:'hand-scroll'+(this.dragSelect===false?' scroll-mode':''),tabIndex:0,'aria-label':'你的手牌，可横向滚动'},el('div',{class:'hand-cards'},me.hand?.length ? me.hand.map(c=>renderCard(c,{size:'md',facesMap:this.faces(me),interactive:playing && !me.eliminated,selected:this.selected.has(c.id),onSelect:(card,node,event)=>{if(event.detail===0||this.dragSelect===false)this.toggleCard(card.id);}})) : el('div',{class:'empty-hand muted'},playing && d.allow_manual_draw?'手中还没有牌，摸一张开启这局。':'手中没有牌'))),el('div',{class:'action-bar'},el('div',{class:'row wrap'},this.act(manual?'打出选中牌':'出牌','play_cards',{card_ids:[...this.selected]},'btn btn-gold play-button',!canAct || !this.selected.size),!manual && this.act('提示','request_hint',{},'btn',!canAct),this.act(manual?'过 / 跳过':'不出 / 过','pass_turn',{},'btn',!canAct || !manual && !s.current_trick_play && !s.rule.judging.allow_pass_when_leading),button('重选',()=>{this.smartNotice='';this.selected.clear(); this.updateSelection();},'btn btn-ghost')),el('div',{class:'row wrap'},d.allow_manual_draw && this.act('摸牌 (余'+s.draw_pile_count+'张)','draw_card',{count:1},'btn',!drawable),host && d.mode === 'manual_draw' && this.act('全员发1张','deal_round',{},'btn',!playing),manual && this.act('清空桌面','clear_table',{},'btn',!playing || me.eliminated),manual && this.act(me.hand_revealed?'藏牌':'亮牌','toggle_reveal_hand',{revealed:!me.hand_revealed},'btn',!playing),manual && button('✦ 表决键',()=>this.voteModal(s),'btn btn-vote',{disabled:!playing || !!s.active_vote || !s.rule.judging.manual_vote_verdicts.length || this.app.state.connection !== 'connected'}))));
+    const playing = s.phase==='playing', myTurn = s.current_turn_player_id===me.player_id;
+    const canAct = playing && !me.eliminated && (this.freePlay(s)||myTurn);
+    const d=s.rule.dealing;
+    // Snapshots are already in the rule's descending order. Keep the underlying IDs intact.
+    const ordered = this.ascending ? [...me.hand].reverse() : me.hand;
+    const cards=ordered.map(c=>renderCard(c,{size:'md',facesMap:this.faces(me),interactive:playing&&!me.eliminated,
+      selected:this.selected.has(c.id),onSelect:(card,node,event)=>{
+        if(event.detail===0||this.dragSelect===false)this.toggleCard(card.id);
+      }}));
+    const heading=el('div',{class:'hand-heading'},
+      el('div',{class:'row tight'},this.avatarLink(me,'sm'),this.nameLink(me),
+        this.activePlayer(s)===me.player_id && !this.freePlay(s) && this.countdownRing(s),
+        badge(ROLES[me.role],me.role==='landlord'?'gold':''),badge(me.hand_count+' 张'),this.seatStatus(s,me)),
+      el('div',{class:'selection-summary'},el('span',{class:'small muted selection-count'},'已选 '+this.selected.size+' 张'),
+        el('span',{class:'selected-pattern',hidden:true,role:'status','aria-live':'polite'}),
+        el('span',{class:'smart-selection-notice',role:'status'},this.smartNotice||'')),
+      el('div',{class:'row tight'},
+        button(this.ascending?'点数 ↑':'点数 ↓',()=>{this.ascending=!this.ascending;this.render();},'btn btn-small sort-hand',
+          {'aria-label':'切换点数升降序','aria-pressed':String(!!this.ascending),dataset:{focus:'sort'}}),
+        button(this.dragSelect===false?'滚动手牌':'滑选牌',()=>{this.dragSelect=this.dragSelect===false;this.render();},'btn btn-small hand-mode-pill',
+          {'aria-label':'切换滑选牌 / 滚动手牌','aria-pressed':String(this.dragSelect!==false),dataset:{focus:'sweep'}})));
+    const actions=el('div',{class:'action-bar'},
+      this.act('出牌','play_cards',{},'btn btn-gold play-button',!canAct||!this.selected.size),
+      !manual && this.act('提示','request_hint',{},'btn',!canAct),
+      this.act('过牌','pass_turn',{},'btn',!canAct||!manual&&!s.current_trick_play&&!s.rule.judging.allow_pass_when_leading),
+      button('重选',()=>{this.smartNotice='';this.selected.clear();this.updateSelection();},'btn btn-ghost'),
+      d.allow_manual_draw && this.act('摸牌','draw_card',{count:1},'btn',!this.canDraw(s,me),'action-draw_card-hand'),
+      manual && button('发起表决',()=>this.voteModal(s),'btn btn-vote',{disabled:!playing||!!s.active_vote||!s.rule.judging.manual_vote_verdicts.length||this.app.state.connection!=='connected'}),
+      host && d.mode==='manual_draw' && this.act('各发 1 张','deal_round',{},'btn',!playing),
+      manual && this.act('清空桌面','clear_table',{},'btn',!playing||me.eliminated),
+      manual && this.act(me.hand_revealed?'藏牌':'亮牌','toggle_reveal_hand',{revealed:!me.hand_revealed},'btn',!playing));
+    return el('section',{class:'hand-panel panel'+(this.activePlayer(s)===me.player_id&&!this.freePlay(s)?' your-turn':'')},
+      heading,el('div',{class:'hand-scroll-controls'},button('‹ 向左滑动手牌',()=>this.scrollHand(-1),'btn btn-small'),button('向右滑动手牌 ›',()=>this.scrollHand(1),'btn btn-small')),
+      el('div',{class:'hand-scroll'+(this.dragSelect===false?' scroll-mode':''),tabIndex:0,'aria-label':'你的手牌，可横向滚动'},
+        el('div',{class:'hand-cards'},cards.length ? fan(cards,3) :
+          el('div',{class:'empty-hand muted'},playing&&d.allow_manual_draw&&!me.eliminated?'点击桌面牌堆摸牌':'手中没有牌'))),
+      actions);
   }
   updateSelection() {
     this.selectionStatus();const notice=this.root.querySelector('.smart-selection-notice');if(notice)notice.textContent=this.smartNotice||'';
@@ -292,5 +439,11 @@ export class TableView {
     const descriptions={deal:'洗牌发牌'+(l.redeal_count?' · 第 '+l.redeal_count+' 次重新发牌':''),bid:name+' · '+(l.score?l.score+' 分':'不叫'),landlord:name+' 成为地主 · 底分 '+l.score,play:name+' 打出 '+(PATTERNS[l.pattern]||l.pattern)+' · '+(l.card_ids?.length||0)+' 张',pass:name+' 过牌',draw:name+' 摸了 '+l.count+' 张牌',deal_round:'房主向全员各发 1 张牌',clear_table:name+' 清空桌面',reveal_hand:name+(l.revealed?' 公开手牌':' 隐藏手牌'),finish:'本局结束 · '+(l.summary||''),cast_vote:name+' 投票'+(l.decision==='agree'?'同意':'反对'),propose_vote:v?this.playerName(s,v.proposer_id)+' 发起对 '+this.playerName(s,v.target_player_id)+' 的'+(v.verdict==='win'?'获胜':'淘汰')+'表决':'发起表决',vote_resolved:v?'表决'+({passed:'通过',rejected:'被否决',cancelled:'已取消'}[v.status]||v.status):'表决结束'};
     return descriptions[l.action] || l.action;
   }
-  drawer(s) {return el('details',{class:'table-drawer panel',open:this.drawerOpen,ontoggle:e=>this.drawerOpen=e.target.open},el('summary',{},'☷  聊天与行动记录',el('span',{class:'muted small'},'展开 / 收起')),el('div',{class:'drawer-tabs row'},button('聊天 ('+this.chat.size+')',()=>{this.drawerTab='chat';this.render();},this.drawerTab==='chat'?'btn btn-gold btn-small':'btn btn-small'),button('行动记录',()=>{this.drawerTab='log';this.render();},this.drawerTab==='log'?'btn btn-gold btn-small':'btn btn-small')),this.drawerTab==='chat'?this.chatBox(s):el('ol',{class:'action-log'},s.action_log.length?s.action_log.slice(-150).map(l=>el('li',{},this.logText(s,l))):el('li',{class:'muted'},'对局开始后，行动会记录在这里。'),this.events.filter(e=>e.kind==='player_left').map(e=>el('li',{},e.message))));}
+  logItems(s) {
+    const items=s.action_log.slice(-150).map(l=>el('li',{},this.logText(s,l)));
+    if(!items.length) items.push(el('li',{class:'muted'},'对局开始后，行动会记录在这里。'));
+    for(const e of this.events) if(e.kind==='player_left') items.push(el('li',{},e.message));
+    return items;
+  }
+  drawer(s) {return el('details',{class:'table-drawer panel',open:this.drawerOpen,ontoggle:e=>this.drawerOpen=e.target.open},el('summary',{},'☷  聊天与行动记录',el('span',{class:'muted small'},'展开 / 收起')),el('div',{class:'drawer-tabs row'},button('聊天 ('+this.chat.size+')',()=>{this.drawerTab='chat';this.render();},this.drawerTab==='chat'?'btn btn-gold btn-small':'btn btn-small'),button('行动记录',()=>{this.drawerTab='log';this.render();},this.drawerTab==='log'?'btn btn-gold btn-small':'btn btn-small')),this.drawerTab==='chat'?this.chatBox(s):el('ol',{class:'action-log'},this.logItems(s)));}
 }

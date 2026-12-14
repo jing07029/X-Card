@@ -10,7 +10,13 @@ class App extends EventTarget {
     this.socket = null; this.busyRoom = false; this.roomRevision = 0;
   }
   patch(values) { Object.assign(this.state,values); this.dispatchEvent(new CustomEvent('change',{detail:Object.keys(values)})); this.header(); }
-  toast(message, tone = 'info') { const node = el('div',{class:'toast ' + tone},el('span',{},message),button('×',()=>node.remove(),'icon-btn',{'aria-label':'关闭通知'})); document.querySelector('#toasts').append(node); setTimeout(()=>node.remove(),6500); }
+  toast(message, tone = 'info') {
+    const tray=document.querySelector('#toasts');
+    if(tone==='info')tray.querySelector('.toast.info')?.remove();
+    const node=el('div',{class:'toast '+tone},el('span',{},message),button('×',()=>node.remove(),'icon-btn',{'aria-label':'关闭通知'}));
+    tray.append(node);
+    setTimeout(()=>node.remove(),tone==='info'?2700:6500);
+  }
   async run(task, trigger) { if (trigger?.disabled) return; if (trigger) trigger.disabled = true; try { return await task(); } catch(error) { if(!error.profileReported)this.toast(error.message || '操作失败','error'); } finally { if (trigger?.isConnected) trigger.disabled = false; } }
   async loadPacks() { const {items} = await api.packs(); let packId = this.state.packId; if (!items.some(p=>p.id === packId)) { packId = 'base'; store.setPack(packId); } this.patch({packs:items,packId}); }
   async loadRules() {

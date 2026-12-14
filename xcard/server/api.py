@@ -4,7 +4,7 @@ import json
 import asyncio
 from pathlib import Path
 import re
-import socket
+import socket as socket  # Preserve the api.socket hook used by network discovery tests.
 import warnings
 
 from aiohttp import BodyPartReader, MultipartReader, WSMsgType, web

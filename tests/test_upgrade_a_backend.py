@@ -17,7 +17,7 @@ from yarl import URL
 
 from conftest import cards, load_rule, make_engine
 from test_server_integration import (action, client_for, connect, image_bytes, player,
-                                     ready_start, receive, rest, state, table)
+                                     ready_start, receive, rest, state)
 from xcard.config import MAX_UPLOAD_SIZE
 from xcard.engine.patterns import find_playable_hint
 from xcard.models.rules import RuleDefinition, TimingConfig

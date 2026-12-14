@@ -23,7 +23,7 @@ export function renderCard(card, options = {}) {
   const color = card.kind === 'BJ' || ['hearts','diamonds'].includes(card.suit) ? 'red' : card.kind === 'SJ' ? 'indigo' : 'ink';
   const name = joker ? (card.kind === 'BJ' ? '大王' : '小王') : (SUITS[card.suit] || '♠') + card.kind;
   const node = el(interactive ? 'button' : 'div',{class:'xcard xcard-' + size + ' ' + color + (joker ? ' joker' : '') + (selected ? ' selected' : '') + (guides ? ' show-guides' : ''),'aria-label':name,draggable:false,dataset:{cardId:card.id || '',kind:card.kind}});
-  if (interactive) { node.type = 'button'; node.setAttribute('aria-pressed',String(selected)); node.addEventListener('click',event=>onSelect?.(card,node,event)); }
+  if (interactive) { node.type = 'button'; node.dataset.focus='card-'+card.id; node.setAttribute('aria-pressed',String(selected)); node.addEventListener('click',event=>onSelect?.(card,node,event)); }
   else node.setAttribute('role','img');
   const corner = position => el('div',{class:'xcard-corner xcard-corner-' + position,'aria-hidden':'true'},joker ? [...(card.kind === 'BJ' ? '大王' : '小王')].map(c=>el('span',{class:'joker-letter'},c)).concat(el('span',{class:'suit joker-star'},'★')) : [el('span',{class:'rank' + (card.kind === '10' ? ' rank-ten' : '')},card.kind),el('span',{class:'suit'},SUITS[card.suit] || '♠')]);
   const image = el('img',{class:'xcard-art-img',src:resolveFaceURL(card,facesMap),alt:'',draggable:false,decoding:'async'});
