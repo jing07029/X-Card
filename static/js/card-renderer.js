@@ -7,13 +7,17 @@ export function resolveFaceURL(card, facesMap = {}) {
   try {
     const source = facesMap[kind] || fallback;
     if (typeof source !== 'string' || /^[\\/]{2}/.test(source.trim())) return fallback;
+    const rawPath = source.split(/[?#]/,1)[0];
+    if (/[\x00-\x1f\x7f]/.test(rawPath) || /%2f|%5c/i.test(rawPath) || rawPath.includes('\\') ||
+        decodeURIComponent(rawPath).split('/').some(part=>part === '.' || part === '..')) return fallback;
     const url = new URL(source,window.location.origin);
     if (url.origin !== window.location.origin || !['http:','https:'].includes(url.protocol) || url.username || url.password) return fallback;
     // Decode before checking so encoded traversal or separators cannot escape the allowlist.
     const path = decodeURIComponent(url.pathname);
     if (path.includes('\\') || path.split('/').some(part=>part === '.' || part === '..') || /%[0-9a-f]{2}/i.test(path)) return fallback;
     url.pathname = path.startsWith('/static/assets/base_deck/') ? path.slice('/static'.length) : path;
-    if (!url.pathname.startsWith('/uploads/card_faces/') && !url.pathname.startsWith('/assets/base_deck/')) return fallback;
+    if (!url.pathname.startsWith('/uploads/card_faces/') && !url.pathname.startsWith('/assets/base_deck/') &&
+        !url.pathname.startsWith('/assets/gemini_starry_catgirl/')) return fallback;
     return url.pathname + url.search;
   } catch { return fallback; }
 }

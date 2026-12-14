@@ -17,7 +17,7 @@ from xcard.models.rules import RuleDefinition
 from xcard.server.rooms import RoomError, RoomManager
 from xcard.server.network import network_info
 from xcard.server.tunnel import TunnelManager
-from xcard.storage.database import Database, PRESET_AVATARS
+from xcard.storage.database import BUILTIN_PACK_IDS, Database, PRESET_AVATARS
 from xcard.storage.media import (delete_pack_media, remove_pack_card_face, save_pack_card_face,
                                  save_profile_avatar, remove_profile_avatar, _delete_previous_avatar)
 
@@ -191,7 +191,7 @@ async def read_upload(request: web.Request) -> bytes:
 
 async def upload_face(request: web.Request) -> web.Response:
     pack_id, kind = request.match_info["pack_id"], request.match_info["card_kind"]
-    if not PACK_ID.fullmatch(pack_id) or kind not in CARD_KINDS or pack_id == "base":
+    if not PACK_ID.fullmatch(pack_id) or kind not in CARD_KINDS or pack_id in BUILTIN_PACK_IDS:
         raise ValueError("Invalid pack or card kind")
     request.app[DB].get_card_face_pack(pack_id)
     raw = await read_upload(request)
@@ -210,7 +210,7 @@ async def delete_face(request: web.Request) -> web.Response:
 
 async def delete_pack(request: web.Request) -> web.Response:
     pack_id = request.match_info["pack_id"]
-    if not PACK_ID.fullmatch(pack_id) or pack_id == "base":
+    if not PACK_ID.fullmatch(pack_id) or pack_id in BUILTIN_PACK_IDS:
         raise ValueError("Cannot delete this pack")
     request.app[DB].delete_card_face_pack(pack_id)
     delete_pack_media(pack_id, request.app[UPLOADS])

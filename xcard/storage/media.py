@@ -22,7 +22,7 @@ from xcard.config import (
     MAX_IMAGE_PIXELS,
 )
 from xcard.models.cards import CARD_KINDS
-from xcard.storage.database import Database, validate_profile_id
+from xcard.storage.database import BUILTIN_PACK_IDS, Database, validate_profile_id
 
 _PACK_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 logger = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ def _check_pixel_limit(image: Image.Image) -> None:
 
 
 def _pack_path(pack_id: str, uploads_root: Path) -> Path:
-    if not _PACK_ID.fullmatch(pack_id):
+    if pack_id in BUILTIN_PACK_IDS or not _PACK_ID.fullmatch(pack_id):
         raise ValueError("Invalid pack ID")
     root = Path(uploads_root).resolve()
     path = root / pack_id

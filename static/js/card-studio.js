@@ -15,8 +15,8 @@ export class CardStudio {
   async upload(kind,file,requestedPackId=this.packId) {
     if(!file) return;
     if(file.size > 5*1024*1024) throw new Error('图片不能超过 5 MB');
-    let pack=this.app.state.packs.find(p=>p.id===requestedPackId);
-    if(!pack || pack.id==='base') {if(!confirm('基础牌面为只读。新建我的自定义卡面包，并上传这张图片？')) return;pack=await this.newPack();if(!pack) return;}
+    const pack=this.app.state.packs.find(p=>p.id===requestedPackId);
+    if(!pack || pack.is_builtin) return;
     const packId=pack.id;
     return this.mutate(async()=>{await api.uploadFace(packId,kind,file);await this.app.loadPacks();this.kind=kind;this.app.toast(kind+' 牌面已更新');});
   }
@@ -28,6 +28,7 @@ export class CardStudio {
     try {return await task;} finally {this.pending--;this.render();}
   }
   deleteFace(packId,kind) {
+    if(this.app.state.packs.find(p=>p.id===packId)?.is_builtin) return;
     return this.mutate(async()=>{await api.deleteFace(packId,kind);await this.app.loadPacks();this.app.toast(kind+' 已恢复基础牌面');});
   }
   render() {
@@ -39,10 +40,10 @@ export class CardStudio {
     const kinds=this.app.state.kinds.length?this.app.state.kinds:KINDS.map(kind=>({kind,zh_label:kind}));
     const tiles=kinds.map(meta=>{
       const kind=meta.kind;const custom=!pack.is_builtin&&!!pack.faces[kind];
-      const file=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',class:'file-input',disabled:this.pending>0,'aria-label':'上传 '+kind+' 牌面',onchange:e=>{const image=e.target.files[0];e.target.value='';this.app.run(()=>this.upload(kind,image,pack.id));}});
-      const tile=el('article',{class:'card-tile panel'+(this.kind===kind?' inspecting':''),ondragover:e=>{e.preventDefault();tile.classList.add('dragging');},ondragleave:()=>tile.classList.remove('dragging'),ondrop:e=>{e.preventDefault();tile.classList.remove('dragging');this.app.run(()=>this.upload(kind,e.dataTransfer.files[0],pack.id));}},el('div',{class:'tile-heading'},el('strong',{},kind),badge(custom?'已定制':'基础')),button('查看 '+kind,()=>{this.kind=kind;this.render();},'tile-preview',{'aria-label':'检查 '+kind+' 四花色'}),el('p',{class:'small muted'},'拖入图片，换一种表达'),el('div',{class:'tile-actions'},el('label',{class:'btn btn-small upload-button'},'↑ 上传图片',file),custom&&button('恢复基础',e=>this.app.run(()=>this.deleteFace(pack.id,kind),e.currentTarget),'btn btn-ghost btn-small',{disabled:this.pending>0})));
+      const file=!pack.is_builtin && el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',class:'file-input',disabled:this.pending>0,'aria-label':'上传 '+kind+' 牌面',onchange:e=>{const image=e.target.files[0];e.target.value='';this.app.run(()=>this.upload(kind,image,pack.id));}});
+      const tile=el('article',{class:'card-tile panel'+(this.kind===kind?' inspecting':''),ondragover:e=>{e.preventDefault();if(!pack.is_builtin) tile.classList.add('dragging');},ondragleave:()=>tile.classList.remove('dragging'),ondrop:e=>{e.preventDefault();tile.classList.remove('dragging');if(!pack.is_builtin) this.app.run(()=>this.upload(kind,e.dataTransfer.files[0],pack.id));}},el('div',{class:'tile-heading'},el('strong',{},kind),badge(pack.is_builtin?'官方立绘':custom?'已定制':'基础')),button('查看 '+kind,()=>{this.kind=kind;this.render();},'tile-preview',{'aria-label':'检查 '+kind+' 四花色'}),!pack.is_builtin && el('p',{class:'small muted'},'拖入图片，换一种表达'),!pack.is_builtin && el('div',{class:'tile-actions'},el('label',{class:'btn btn-small upload-button'},'↑ 上传图片',file),custom&&button('恢复基础',e=>this.app.run(()=>this.deleteFace(pack.id,kind),e.currentTarget),'btn btn-ghost btn-small',{disabled:this.pending>0})));
       tile.querySelector('.tile-preview').replaceChildren(renderCard(previewCard(kind),{size:'lg',facesMap:pack.faces}));return tile;
     });
-    this.root.replaceChildren(el('div',{class:'page studio-page'},title('THE CARD ATELIER','卡面工坊','全幅立绘卡面，牌角柔光淡化。'),packBar,pack.is_builtin&&el('div',{class:'notice row wrap'},el('span',{},'你正在浏览经典基础牌面。创建自己的卡面包，即可上传图片。'),button('新建我的自定义卡面包',()=>this.newPack(),'btn btn-gold btn-small')),inspector,el('div',{class:'section-heading'},el('h2',{},'全套牌面 · 15 种'),el('span',{class:'small muted'},'PNG / JPEG / WebP · 每张最多 5 MB · 未定制牌种自动回退基础')),el('div',{class:'card-studio-grid'},tiles)));
+    this.root.replaceChildren(el('div',{class:'page studio-page'},title('THE CARD ATELIER','卡面工坊','全幅立绘卡面，牌角柔光淡化。'),packBar,pack.is_builtin&&el('div',{class:'notice row wrap'},el('span',{},'官方套装为只读。新建自定义卡面包，即可上传或替换单张牌面。'),button('新建我的自定义卡面包',()=>this.newPack(),'btn btn-gold btn-small')),inspector,el('div',{class:'section-heading'},el('h2',{},'全套牌面 · 15 种'),el('span',{class:'small muted'},pack.is_builtin?'官方套装 · 15/15':'PNG / JPEG / WebP · 每张最多 5 MB · 未定制牌种自动回退基础')),el('div',{class:'card-studio-grid'},tiles)));
   }
 }

@@ -10,6 +10,7 @@ DB_PATH = DATA_DIR / "xcard.db"
 PRESETS_DIR = ROOT_DIR / "presets" / "rules"
 STATIC_DIR = ROOT_DIR / "static"
 BASE_DECK_DIR = STATIC_DIR / "assets" / "base_deck"
+STARRY_CATGIRL_DECK_DIR = STATIC_DIR / "assets" / "gemini_starry_catgirl"
 SERVER_HOST = HOST = "0.0.0.0"
 SERVER_PORT = PORT = 8000
 MAX_UPLOAD_SIZE = 5 * 1024 * 1024

@@ -145,7 +145,7 @@ export async function runFrontendRegressions(root) {
   await originalApi.joinRoom('ABCD', {card_face_pack_id:'deleted', player_token:'secret'});
   assert.equal(requests[1].card_face_pack_id, 'base'); assert.equal(store.getSession().playerToken, 'secret');
 
-  // Only the two local image directories are accepted, after normalization.
+  // Only approved local image directories are accepted, after normalization.
   for (const source of ['https://elsewhere.test/uploads/card_faces/a.webp','//localhost:8000/assets/base_deck/K.svg',
     'blob:http://localhost:8000/id','data:image/png;base64,a','/api/v1/rooms',
     '/uploads/card_faces/../../api/v1/rooms','/uploads/card_faces/%252e%252e/api']) {
@@ -153,6 +153,34 @@ export async function runFrontendRegressions(root) {
   }
   assert.equal(context.resolveFaceURL({kind:'K'}, {K:'/static/assets/base_deck/K.svg'}), '/assets/base_deck/K.svg');
   assert.equal(context.resolveFaceURL({kind:'K'}, {K:'/uploads/card_faces/pack/K.webp?v=2'}), '/uploads/card_faces/pack/K.webp?v=2');
+
+  const officialId = 'gemini_starry_catgirl';
+  const faces = Object.fromEntries(context.KINDS.map(k=>[k, '/assets/'+officialId+'/'+k+'.webp']));
+  assert.equal(context.resolveFaceURL({kind:'A'}, faces), '/assets/gemini_starry_catgirl/A.webp');
+  for (const A of ['/assets/other/A.webp','/assets/other/../gemini_starry_catgirl/A.webp',
+    '/assets/gemini_starry_catgirl%2fA.webp','/assets/gemini_starry_catgirl/%2e%2e/gemini_starry_catgirl/A.webp',
+    '/assets/gemini_starry_catgirl/sub/.\t./A.webp']) {
+    assert.equal(context.resolveFaceURL({kind:'A'}, {A}), '/assets/base_deck/A.svg');
+  }
+  const officialApp = new App();
+  officialApp.state.packs = [{id:officialId,name:'Gemini 星空猫娘',is_builtin:true,faces}];
+  officialApp.state.packId = 'base';
+  const official = new context.CardStudio(new Element(),officialApp);
+  official.packId = officialId;
+  official.render();
+  const tiles = official.root.querySelectorAll('.card-tile');
+  assert.equal(tiles.length,15);
+  assert.ok(tiles.every(tile=>tile.textContent.includes('官方立绘')));
+  assert.equal(official.root.querySelectorAll('.inspector-item').length,4);
+  assert.equal(official.root.querySelector('.file-input'),null);
+  assert.doesNotMatch(official.root.textContent,/删除卡面包|恢复基础|上传图片/);
+  official.mutate = () => assert.fail('Official pack mutation');
+  await official.upload('A',{size:10});
+  await official.deleteFace(officialId,'A');
+  const equip = official.root.querySelectorAll('button').find(b=>b.textContent==='装备此套装');
+  await equip.events.click({currentTarget:equip});
+  assert.equal(officialApp.state.packId,officialId);
+  store.setPack('base');
 
   // Stale explicit validation must not overwrite edits or trigger publishing/creation.
   for (const operation of ['✓ 校验规则','上传发布到社区','直接用此规则创建房间 →']) {
@@ -603,6 +631,12 @@ export async function runFrontendRegressions(root) {
   assert.match(materials,/\.xcard-art-window\s*\{[^}]*position:absolute[^}]*inset:0;[^}]*overflow:hidden/);
   assert.match(materials,/\.xcard-art-img[^{]*\{[^}]*width:100%[^}]*height:100%[^}]*object-fit:cover/);
   assert.match(materials,/\.xcard-art-window::after\s*\{[^}]*at 0% 0%[^}]*at 100% 100%/);
+  assert.match(materials,/\.xcard\s*\{\s*--fade-size:\s*56% 52%/);
+  assert.match(materials,/\.xcard\.joker\s*\{\s*--fade-size:\s*56% 64%/);
+  const fade = materials.match(/\.xcard-art-window::after\s*\{[^}]+/)[0];
+  const ramp = ['0.92) 0%', '0.78) 24%', '0.48) 50%', '0.18) 76%', '0) 100%'];
+  assert.deepEqual([...fade.matchAll(/rgba\(255,\s*255,\s*255,\s*([\d.]+\) \d+%)/g)].map(m=>m[1]), [...ramp,...ramp]);
+  assert.doesNotMatch(css+materials,/#ffffffed\s+80%/i);
   assert.match(materials,/\.xcard-corner-br\s*\{[^}]*rotate\(180deg\)/);
   assert.doesNotMatch(css+materials+layout,/\.xcard-corner-(tr|bl)\b/);
   for(const kind of context.KINDS){

@@ -144,13 +144,25 @@ def test_wal_persistence_threaded_counters_and_context_close(tmp_path):
         assert reopened.get_rule(entry["id"])["likes"] == 40
 
 
+@pytest.mark.parametrize("pack_id", ["base", "gemini_starry_catgirl"])
+def test_builtin_pack_immutable(db, pack_id):
+    with pytest.raises(ValueError):
+        db.update_card_face_pack(pack_id, name="Edited")
+    with pytest.raises(ValueError):
+        db.set_card_face(pack_id, "A", "x")
+    with pytest.raises(ValueError):
+        db.delete_card_face(pack_id, "A")
+    with pytest.raises(ValueError):
+        db.delete_card_face_pack(pack_id)
+
+
 def test_pack_crud_and_virtual_base(db):
     base = db.list_card_face_packs()[0]
     assert base["id"] == "base" and set(base["faces"]) == set(CARD_KINDS)
     base["faces"].clear()
     assert len(db.get_card_face_pack("base")["faces"]) == 15
     pack = db.create_card_face_pack("Studio", "Artist")
-    assert not pack["faces"] and len(db.list_card_face_packs()) == 2
+    assert not pack["faces"] and len(db.list_card_face_packs()) == 3
     assert db.update_card_face_pack(pack["id"], name="New", author="B")["name"] == "New"
     assert db.set_card_face(pack["id"], "A", "/uploads/a.webp")["faces"] == {
         "A": "/uploads/a.webp"
@@ -158,10 +170,6 @@ def test_pack_crud_and_virtual_base(db):
     assert not db.delete_card_face(pack["id"], "A")["faces"]
     assert not db.delete_card_face(pack["id"], "A")["faces"]
     for action in (
-        lambda: db.delete_card_face_pack("base"),
-        lambda: db.update_card_face_pack("base", name="X"),
-        lambda: db.set_card_face("base", "A", "x"),
-        lambda: db.delete_card_face("base", "A"),
         lambda: db.create_card_face_pack(" "),
         lambda: db.set_card_face(pack["id"], "X", "url"),
         lambda: db.update_card_face_pack(pack["id"], faces={"X": "url"}),
@@ -169,7 +177,7 @@ def test_pack_crud_and_virtual_base(db):
         with pytest.raises(ValueError):
             action()
     db.delete_card_face_pack(pack["id"])
-    assert [p["id"] for p in db.list_card_face_packs()] == ["base"]
+    assert [p["id"] for p in db.list_card_face_packs()] == ["base", "gemini_starry_catgirl"]
     with pytest.raises(KeyError):
         db.get_card_face_pack(pack["id"])
 

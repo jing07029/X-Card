@@ -13,7 +13,8 @@ from PIL import Image
 import pytest
 from yarl import URL
 
-from xcard.config import MAX_UPLOAD_SIZE
+from xcard.config import MAX_UPLOAD_SIZE, STARRY_CATGIRL_DECK_DIR
+from xcard.models.cards import CARD_KINDS
 from xcard.server import api
 from xcard.server.app import create_app
 
@@ -105,6 +106,53 @@ async def upload(client, pack_id, raw, status=200):
     body = FormData()
     body.add_field("file", BytesIO(raw), filename="face.png", content_type="image/png")
     return await rest(client, "POST", f"/api/v1/card-faces/{pack_id}/faces/A", status, data=body)
+
+
+def test_starry_official_pack(tmp_path):
+    async def scenario():
+        async with client_for(tmp_path) as client:
+            pid = "gemini_starry_catgirl"
+            path = f"/api/v1/card-faces/{pid}"
+            pack = await rest(client, "GET", path)
+            assert pack in (await rest(client, "GET", "/api/v1/card-faces"))["items"]
+            assert pack["name"] == "Gemini 星空猫娘" and pack["id"] == pid
+            assert pack["is_builtin"] and pack["author"] == "Official"
+            assert len(pack["faces"]) == 15
+            for kind in CARD_KINDS:
+                url = f"/assets/{pid}/{kind}.webp"
+                assert pack["faces"][kind] == url
+                async with client.get(url) as response:
+                    assert response.status == 200
+                    raw = await response.read()
+                assert raw == (STARRY_CATGIRL_DECK_DIR / f"{kind}.webp").read_bytes()
+                with Image.open(BytesIO(raw)) as image:
+                    assert image.format == "WEBP"
+                    image.load()
+
+            await upload(client, pid, image_bytes(), 400)
+            await rest(client, "DELETE", path + "/faces/A", 400)
+            await rest(client, "DELETE", path, 400)
+            profile = await rest(client, "POST", "/api/v1/profiles", 201,
+                                 json={"nickname": "Cat", "favorite_pack_id": pid})
+            assert profile["profile"]["favorite_pack_id"] == pid
+
+            host = await rest(client, "POST", "/api/v1/rooms", 201, json={
+                "nickname": "Host", "rule_id": "doudizhu", "card_face_pack_id": pid})
+            guest = await rest(client, "POST", f"/api/v1/rooms/{host['room_code']}/join",
+                               json={"nickname": "Cat", "card_face_pack_id": pid})
+            ws = await connect(client, host)
+            snapshot = await state(ws)
+            for cred in (host, guest):
+                seat = player(snapshot, cred["player_id"])
+                assert seat["card_face_pack_id"] == pid
+                assert seat["card_face_faces"] == pack["faces"]
+                assert seat["card_face_pack_name"] == pack["name"]
+            for key in ("base", pid):
+                snapshot, = await action([ws], 0, "set_card_face_pack", pack_id=key)
+                assert player(snapshot, host["player_id"])["card_face_pack_id"] == key
+            await ws.close()
+
+    asyncio.run(scenario())
 
 
 def test_health_metadata_static_cors_errors(tmp_path):

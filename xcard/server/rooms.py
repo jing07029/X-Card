@@ -126,6 +126,7 @@ class Room:
             item.update(ready=player.ready, connected=player.connected,
                         profile_id=player.profile_id, avatar_url=player.avatar_url, title=player.title,
                         card_face_pack_id=player.card_face_pack_id,
+                        card_face_pack_name=pack["name"],
                         card_face_faces=dict(pack["faces"]))
         state.update(self.summary(), host_player_id=self.host_player_id,
                      server_now=time.time(), turn_deadline_at=self.turn_deadline_at,

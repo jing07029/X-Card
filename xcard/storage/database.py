@@ -17,6 +17,12 @@ from xcard.config import DB_PATH
 from xcard.models.cards import CARD_KINDS
 from xcard.models.rules import RuleDefinition
 
+BUILTIN_PACKS = {
+    "base": ("经典皇家牌面", "base_deck", "svg"),
+    "gemini_starry_catgirl": ("Gemini 星空猫娘", "gemini_starry_catgirl", "webp"),
+}
+BUILTIN_PACK_IDS = frozenset(BUILTIN_PACKS)
+
 PROFILE_ID = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 PRESET_AVATARS = {f"preset:{kind}" for kind in ("spade", "heart", "crown", "joker", "diamond", "club")}
 _UNSET = object()
@@ -335,14 +341,15 @@ class Database:
         return json.loads(row[0])
 
     @staticmethod
-    def _base_pack() -> dict:
+    def _builtin_pack(pack_id: str) -> dict:
+        name, directory, extension = BUILTIN_PACKS[pack_id]
         return {
-            "id": "base",
-            "name": "经典皇家牌面",
+            "id": pack_id,
+            "name": name,
             "author": "Official",
             "is_builtin": True,
             "faces": {
-                kind: f"/static/assets/base_deck/{kind}.svg" for kind in CARD_KINDS
+                kind: f"/assets/{directory}/{kind}.{extension}" for kind in CARD_KINDS
             },
             "created_at": None,
             "updated_at": None,
@@ -367,8 +374,8 @@ class Database:
         return self.get_card_face_pack(pack_id)
 
     def get_card_face_pack(self, pack_id: str) -> dict:
-        if pack_id == "base":
-            return self._base_pack()
+        if pack_id in BUILTIN_PACK_IDS:
+            return self._builtin_pack(pack_id)
         with self._transaction() as connection:
             return self._read_card_face_pack(connection, pack_id)
 
@@ -387,7 +394,9 @@ class Database:
             rows = connection.execute(
                 "SELECT * FROM card_face_packs ORDER BY created_at DESC, id ASC"
             ).fetchall()
-        return [self._base_pack(), *[self._pack_entry(row) for row in rows]]
+        return [self._builtin_pack(key) for key in BUILTIN_PACKS] + [
+            self._pack_entry(row) for row in rows
+        ]
 
     def update_card_face_pack(
         self,
@@ -397,7 +406,7 @@ class Database:
         author: str | None = None,
         faces: dict[str, str] | None = None,
     ) -> dict:
-        if pack_id == "base":
+        if pack_id in BUILTIN_PACK_IDS:
             raise ValueError("The built-in pack is immutable")
         if name is not None and not name.strip():
             raise ValueError("Pack name must not be empty")
@@ -435,7 +444,7 @@ class Database:
     def _change_card_face(
         self, pack_id: str, card_kind: str, url: str | None, return_previous: bool
     ) -> dict | tuple[dict, str | None]:
-        if pack_id == "base":
+        if pack_id in BUILTIN_PACK_IDS:
             raise ValueError("The built-in pack is immutable")
         if card_kind not in CARD_KINDS:
             raise ValueError("Unknown card kind")
@@ -454,7 +463,7 @@ class Database:
             return (result, previous) if return_previous else result
 
     def delete_card_face_pack(self, pack_id: str) -> None:
-        if pack_id == "base":
+        if pack_id in BUILTIN_PACK_IDS:
             raise ValueError("Cannot delete the built-in pack")
         with self._transaction() as connection:
             if not connection.execute(
