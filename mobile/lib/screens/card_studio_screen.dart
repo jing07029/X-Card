@@ -446,10 +446,7 @@ class _CardStudioScreenState extends State<CardStudioScreen> {
                           ),
                         )
                       else
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          alignment: WrapAlignment.spaceEvenly,
+                        Row(
                           children: const [
                             'spades',
                             'hearts',
@@ -457,12 +454,22 @@ class _CardStudioScreenState extends State<CardStudioScreen> {
                             'diamonds',
                           ]
                               .map(
-                                (suit) => PlayingCardWidget(
-                                  card: previewCard(_selectedKind, suit),
-                                  baseUrl: app.serverUrl,
-                                  facesMap: pack.faces,
-                                  width: 72,
-                                  showGuides: _showGuides,
+                                (suit) => Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 3,
+                                    ),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: PlayingCardWidget(
+                                        card: previewCard(_selectedKind, suit),
+                                        baseUrl: app.serverUrl,
+                                        facesMap: pack.faces,
+                                        width: 72,
+                                        showGuides: _showGuides,
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               )
                               .toList(),

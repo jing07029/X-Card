@@ -17,7 +17,7 @@ A customizable multiplayer card platform for localhost and LAN play. All three p
 - **个人主页（Player Home）**：自定义头像自动居中裁剪为 **256×256 WebP**，支持 6 款扑克牌预设头像、简介、称号和常用卡面包。自动累计对局 / 胜场 / 胜率，展示最近 **20 场**战绩及发布规则数；点击对手头像或昵称即可查看个人名片。浏览器持有 `X-Profile-Token` 身份凭证，`localStorage` 仅用于可选持久化，禁用存储时本页会话仍可使用；关闭页面后未持久化的身份可能无法找回。凭证失效时主页提供「重置并重建本机牌桌档案」：创建全新身份，**不继承旧档案战绩 / 统计，保留当前房间凭证**。头像或战绩刷新、保存失败均保留未保存的表单草稿，可点击「还原修改」恢复。
 - **全球 / 异地联机**：支持 `--tunnel auto|cloudflared|localhost.run`、`--public-url` 与 `--trust-proxy`，显示隧道启动 / 运行 / 失败状态、提供方及错误；启动期间自动刷新，复制邀请链接前再次获取最新信息，优先使用 `public_url`。自动过滤 Clash/TUN **`198.18.0.0/15`** 和 APIPA **`169.254.0.0/16`** 虚拟网卡地址，同时单列 Tailscale / ZeroTier 异地组网 URL。
 - **3D 实体纸牌**：升级立体厚度、阴影与亚麻纹理（linen finish），所有 **15 种牌面**的角标点数、花色与大小王标识均保留无遮挡区域；出牌动画预留边缘空间，保护卡角与阴影。
-- **未来安卓端扩展**：清晰的 `/api/v1` REST + `/ws/rooms/{room_code}` WebSocket JSON 协议，详见 [`ARCHITECTURE.md`](ARCHITECTURE.md)。当前可直接使用电脑或手机浏览器游玩。
+- **原生安卓客户端（Flutter）**：位于 [`mobile/`](mobile/)，与网页端共享同一套 `/api/v1` + `/ws/rooms/{room_code}` 协议，支持电脑浏览器与安卓真机无缝同桌联机。保持一致的二次元偏简约风格、两对角 + 5 段丝滑淡化全铺满卡面（含内置「Gemini 星空猫娘」）、原生触控横滑智能选牌与震动反馈、相册上传卡面与头像、人工摸牌与全员表决以及可自由切换的本机 / 局域网 / 公网服务器地址。
 
 ### English
 
@@ -30,7 +30,7 @@ A customizable multiplayer card platform for localhost and LAN play. All three p
 - **Player Home (个人主页)**: upload an avatar automatically cropped to **256×256 WebP**, choose among **6 poker presets**, and edit a bio, title and favorite pack. Automatic match statistics include games, wins, win rate and the most recent **20 matches**, alongside published-rule counts. Click an opponent's avatar or nickname for their profile card. The browser holds the `X-Profile-Token` identity; `localStorage` provides optional persistence, with an in-memory fallback when storage is blocked. An unpersisted identity may be lost when the page closes. Authentication failures expose a one-click identity reset: it creates a **new identity without transferring the old statistics**, while **preserving active room credentials**. Unsaved form edits survive avatar/stat refreshes and failed saves; “还原修改” restores saved values.
 - **Global / remote access**: use `--tunnel auto|cloudflared|localhost.run`, `--public-url` and `--trust-proxy`. The network panel displays live tunnel startup, running and failure states, provider and actionable errors. It polls during startup and refreshes before copying an invite, preferring `public_url`. Clash/TUN **`198.18.0.0/15`** and APIPA **`169.254.0.0/16`** virtual interfaces are filtered automatically; Tailscale / ZeroTier mesh URLs are listed separately.
 - **3D physical playing cards**: depth, shadows and linen-finish surfaces give cards a physical appearance. Protected corner indices, suits and joker labels remain unobstructed across all **15 card kinds**, and entry animations reserve space for card corners and shadows.
-- **Ready for future Android clients**: documented `/api/v1` REST and `/ws/rooms/{room_code}` WebSocket JSON protocols in [`ARCHITECTURE.md`](ARCHITECTURE.md). Desktop and phone browsers are supported today.
+- **Native Android Client (Flutter)**: lives in [`mobile/`](mobile/) and connects directly to `/api/v1` and `/ws/rooms/{room_code}` for seamless cross-play between desktop browsers and Android phones. Features the same Anime Minimalist light aesthetic, 2-corner + 5-stop silky-fade full-bleed card art (including built-in “Gemini 星空猫娘”), native horizontal touch drag-select with haptics, gallery uploads for card faces & avatars, manual draw & unanimous voting, and an in-app server switcher (USB / LAN / public tunnel).
 
 ## 快速开始 / Quick start
 
@@ -82,11 +82,29 @@ Wait for “公网隧道运行中” in the network panel, then share the lobby 
 
 Runtime storage is created under `data/` for SQLite and uploaded artwork. Rules and face packs persist; active rooms are held in memory and must be recreated after a server restart.
 
+## 安卓客户端 / Android Client (`mobile/`)
+
+在电脑启动 X-Card 服务端（`python run.py --host 0.0.0.0 --port 8000`）后，可使用 Flutter 编译并安装到安卓真机：
+
+```sh
+cd mobile
+flutter pub get
+flutter test
+flutter build apk --debug
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
+
+**三种联机连接方式（可在 App 顶部「切换服务器」中随时切换）**：
+1. **Wi-Fi 同局域网直连（推荐日常游玩）**：手机与电脑连同一 Wi-Fi，在 App 中填入服务端终端打印的局域网地址（如 `http://192.168.1.104:8000`）。
+2. **USB 有线直连调试**：连接 USB 后执行 `adb reverse tcp:8000 tcp:8000`，App 默认地址 `http://127.0.0.1:8000` 即可直连电脑服务端。
+3. **公网 / 异地联机**：电脑端以 `python run.py --tunnel auto` 启动，将生成的 `https://...` 公网地址粘贴到 App 服务器设置中，任意网络下都能与朋友跨端联机。
+
 ## 测试 / Tests
 
 ```sh
 python -m pytest -v
 node scripts/test-frontend.mjs
+cd mobile && flutter analyze --no-pub && flutter test
 ```
 
 Python 测试覆盖牌组、牌型、规则引擎、存储、媒体、HTTP / WebSocket 与前端接口回归；配置将警告视为错误。前端回归脚本需要 Node.js，无需 npm 安装依赖，包含 14 种牌型、`canBeat`、20 / 54 / 108 张智能拖选的低于 20ms 性能断言、越界拖选与滚动、头像白名单、内存身份凭证及认证恢复、草稿与异步顺序、服务器时钟和定时器清理、原始 JSON 保留以及实时隧道邀请链接。
@@ -102,8 +120,10 @@ Python tests cover cards, patterns, the engine, storage, media, HTTP / WebSocket
 | `xcard/storage/` | SQLite 社区、套装与图片处理 / SQLite community, face packs and image processing |
 | `xcard/server/` | REST、WebSocket、房间与私有快照 / REST, WebSocket, rooms and private snapshots |
 | `presets/rules/` | 三套内置规则 JSON / Three bundled rule presets |
+| `mobile/` | 原生 Flutter 安卓客户端（牌桌、卡面工坊、规则工坊、社区、主页） / Native Flutter Android client |
 | `static/` | 无构建网页客户端：牌桌、牌面工作室、规则编辑器、社区、个人主页 / Zero-build web client: table, studio, rule editor, community and Player Home |
 | `static/assets/base_deck/` | 15 种基础牌面与牌背 SVG / 15 base face kinds and card-back SVGs |
+| `static/assets/gemini_starry_catgirl/` | 15 种官方「Gemini 星空猫娘」全铺满卡面 WebP / 15 official “Gemini Starry Catgirl” full-bleed card faces |
 | `scripts/` | 基础牌组生成器与前端回归检查 / Base deck generator and frontend regression checks |
 | `tests/` | Python 自动化测试 / Python automated tests |
 | `ARCHITECTURE.md` | 架构与 REST / WebSocket 协议 / Architecture and REST / WebSocket contracts |

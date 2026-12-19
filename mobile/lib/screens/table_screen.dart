@@ -2612,6 +2612,37 @@ class _TableScreenState extends State<TableScreen> {
                   onPressed: playAllowed ? () => _sendAction('play_cards') : null,
                 ),
                 const SizedBox(width: 6),
+                if (manual) ...[
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: XCardColors.gold,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 11),
+                    ),
+                    onPressed: canVoteNow
+                        ? () => _openVoteNominationSheet(room, me)
+                        : null,
+                    icon: const Icon(Icons.how_to_vote_rounded, size: 15),
+                    label: const Text('✦ 表决'),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                if (allowDraw) ...[
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: _canDraw(room, me) &&
+                            app.connection == 'connected'
+                        ? () => _sendAction('draw_card', {'count': 1})
+                        : null,
+                    icon: const Icon(Icons.style_outlined, size: 15),
+                    label: const Text('摸牌'),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 if (!manual) ...[
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
@@ -2642,21 +2673,6 @@ class _TableScreenState extends State<TableScreen> {
                       : null,
                   child: const Text('重选'),
                 ),
-                if (allowDraw) ...[
-                  const SizedBox(width: 4),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 11),
-                    ),
-                    onPressed: _canDraw(room, me) &&
-                            app.connection == 'connected'
-                        ? () => _sendAction('draw_card', {'count': 1})
-                        : null,
-                    icon: const Icon(Icons.style_outlined, size: 15),
-                    label: const Text('摸牌'),
-                  ),
-                ],
                 if (isHost && room.rule.dealing.mode == 'manual_draw') ...[
                   const SizedBox(width: 6),
                   OutlinedButton(
@@ -2671,20 +2687,6 @@ class _TableScreenState extends State<TableScreen> {
                   ),
                 ],
                 if (manual) ...[
-                  const SizedBox(width: 6),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: XCardColors.gold,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                    onPressed: canVoteNow
-                        ? () => _openVoteNominationSheet(room, me)
-                        : null,
-                    icon: const Icon(Icons.how_to_vote_rounded, size: 16),
-                    label: const Text('✦ 发起表决'),
-                  ),
                   const SizedBox(width: 6),
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(

@@ -91,10 +91,15 @@ class _XCardAppState extends State<XCardApp> {
   void _showToast(String message) {
     final messenger = _scaffoldMessengerKey.currentState;
     if (messenger == null || message.trim().isEmpty) return;
+    final inMatch =
+        _tabIndex == 0 &&
+        _appState.roomState != null &&
+        _appState.roomState!.phase != 'lobby';
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
         content: Text(message),
+        margin: EdgeInsets.fromLTRB(14, 0, 14, inMatch ? 64 : 16),
         duration: const Duration(seconds: 2),
       ),
     );
