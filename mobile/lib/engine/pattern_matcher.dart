@@ -351,7 +351,7 @@ SmartSweepResult smartSelectFromSweep(
   List<int>? bestKey;
   final watch = Stopwatch()..start();
   for (final cards in matcher.candidates(sweptCards, previous).take(1500)) {
-    if (watch.elapsedMicroseconds >= 8000) break;
+    if (watch.elapsedMicroseconds >= 25000) break;
     final play = matcher.evaluate(cards);
     if (play == null) continue;
     final p = play.patternType;

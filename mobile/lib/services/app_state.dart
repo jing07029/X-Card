@@ -275,6 +275,30 @@ class XCardAppState extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> refreshRooms() async {
+    final source = _api;
+    final gen = _serverGen;
+    final list = await source.listRooms();
+    if (_disposed || gen != _serverGen) return;
+    openRooms = list;
+    _notify();
+  }
+
+  Future<void> refreshPacks() async {
+    final source = _api;
+    final gen = _serverGen;
+    final list = await source.listPacks();
+    if (_disposed || gen != _serverGen) return;
+    packs = list;
+    _notify();
+  }
+
+  void clearSavedSession() {
+    savedSession = null;
+    _persist();
+    _notify();
+  }
+
   void setNickname(String value) {
     nickname = value.trim();
     _persist();
@@ -478,9 +502,12 @@ class XCardAppState extends ChangeNotifier {
           await updateProfile({'nickname': nickname});
         }
         if (cancelled()) return;
+        final effectiveNick = nickname.isNotEmpty
+            ? nickname
+            : (profile?.nickname.isNotEmpty == true ? profile!.nickname : '玩家');
         data = await _authorized((a) {
           final body = {
-            'nickname': nickname,
+            'nickname': effectiveNick,
             'card_face_pack_id': packId,
             ...options,
             'profile_id': a.profileId,
@@ -618,7 +645,9 @@ class XCardAppState extends ChangeNotifier {
   }
 
   void equipPack(String id) {
-    if (session != null) sendAction('set_card_face_pack', {'pack_id': id});
+    if (session != null && connection == 'connected') {
+      sendAction('set_card_face_pack', {'pack_id': id});
+    }
     packId = id;
     _persist();
     _notify();
