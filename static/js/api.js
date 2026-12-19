@@ -102,7 +102,7 @@ export class RoomSocket extends EventTarget {
       if (this.stopped) return;
       if ([4401,4403,4404].includes(event.code)) { const error = new Error('房间已关闭或会话已失效，请重新加入'); error.code = event.code === 4404 ? 'room_not_found' : 'unauthorized'; this.reject(error); return; }
       // Replacement sockets close normally. Avoid two tabs stealing the same seat forever.
-      if (event.code === 1000) { this.stop(); this.emit('status','disconnected'); return; }
+      if (event.code === 1000 || event.code === 4409) { this.stop(); this.emit('status','disconnected'); return; }
       this.retry();
     };
     ws.onerror = () => {}; // onclose handles both failed handshakes and network failures.

@@ -476,13 +476,19 @@ def test_room_validation_rule_update_socket_replacement_and_active_leave(tmp_pat
             await action(sockets, 0, "update_rule", rule_id="free_sandbox")
             # Replacement WS survives the stale socket's eventual detach.
             replacement = await connect(client, creds[1])
-            await sockets[1].receive(timeout=5)
+            closed = await sockets[1].receive(timeout=5)
+            while closed.type == WSMsgType.TEXT:
+                closed = await sockets[1].receive(timeout=5)
+            assert (closed.data, closed.extra) == (4409, "replaced")
             sockets[1] = replacement
             for ws in sockets:
                 await state(ws)
             await ready_start(sockets)
-            await action(sockets, 0, "deal_round")
-            await sockets[0].send_json({"type": "leave_room"})
+            dealt = await action(sockets, 0, "deal_round")
+            assert dealt[0]["match_id"] and len({s["match_id"] for s in dealt}) == 1
+            for _ in range(2):
+                await rest(client, "POST", f"/api/v1/rooms/{code}/leave", json={
+                    key: creds[0][key] for key in ("player_id", "player_token")})
             for ws in sockets[1:]:
                 snapshot = await state(ws, lambda s: not s["players"][0]["connected"])
                 assert len(snapshot["players"]) == 4 and snapshot["players"][0]["hand_count"] == 1
@@ -502,5 +508,23 @@ def test_room_validation_rule_update_socket_replacement_and_active_leave(tmp_pat
                 await ws.send_json({"type": "leave_room"})
                 for remaining in sockets[i + 1:]:
                     await state(remaining, lambda s, i=i: not s["players"][i]["connected"])
+            await rest(client, "GET", f"/api/v1/rooms/{code}", 404)
+    asyncio.run(scenario())
+
+
+def test_rest_leave_auth_host_and_idempotency(tmp_path):
+    async def scenario():
+        async with client_for(tmp_path) as client:
+            code, creds, sockets = await table(client, "free_sandbox", 2)
+            path = f"/api/v1/rooms/{code}/leave"
+            host, peer = [{k: seat[k] for k in ("player_id", "player_token")} for seat in creds]
+            await rest(client, "POST", path, 403, json={**host, "player_token": "bad"})
+            await rest(client, "POST", path, 400, json={})
+            assert await rest(client, "POST", path, json=host) == {"left": True}
+            snapshot = await state(sockets[1], lambda s: len(s["players"]) == 1)
+            assert snapshot["host_player_id"] == peer["player_id"]
+            assert snapshot["match_id"] is None
+            for body in (host, peer, peer):
+                assert await rest(client, "POST", path, json=body) == {"left": True}
             await rest(client, "GET", f"/api/v1/rooms/{code}", 404)
     asyncio.run(scenario())

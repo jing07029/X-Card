@@ -116,6 +116,7 @@ class Room:
 
     def to_snapshot(self, viewer_player_id: str, db: Database) -> dict:
         state = self.engine.to_snapshot(viewer_player_id)
+        state["match_id"] = self.current_match_id
         for item in state["players"]:
             player = self.player(item["player_id"])
             try:
@@ -377,7 +378,7 @@ class RoomManager:
             room.player(player_id).connected = False
             # Queue a corrective snapshot immediately for the surviving peers.
             await self._broadcast_state(room)
-        await self._close(sender.ws)
+        await self._close(sender.ws, 1011, b"send_failed")
 
     def _remove_socket(self, room: Room, player_id: str):
         sender = room.senders.pop(player_id, None)
@@ -403,9 +404,9 @@ class RoomManager:
         await self._broadcast(room, {"type": "event", "event": {
             "kind": kind, "message": message, "data": {}, "timestamp": now()}})
 
-    async def _close(self, ws: web.WebSocketResponse) -> None:
+    async def _close(self, ws: web.WebSocketResponse, code: int = 1000, reason: bytes = b"") -> None:
         try:
-            await asyncio.wait_for(ws.close(code=1000), timeout=self.CLOSE_TIMEOUT)
+            await asyncio.wait_for(ws.close(code=code, message=reason), timeout=self.CLOSE_TIMEOUT)
         except (TimeoutError, ConnectionError, RuntimeError):
             pass
 
@@ -422,7 +423,7 @@ class RoomManager:
             player.connected, player.explicitly_left = True, False
             self._repair_host(room, player)
             if previous is not None and previous is not ws:
-                self._spawn(self._close(previous))
+                self._spawn(self._close(previous, 4409, b"replaced"))
             await self._broadcast_state(room)
 
     async def detach_ws(self, room_code: str, player_id: str, ws: web.WebSocketResponse) -> None:
@@ -469,6 +470,19 @@ class RoomManager:
             player.seat_index = index
             engine.add_player(player.player_id, player.nickname, player.card_face_pack_id)
         room.engine = engine
+
+    async def leave_room(self, room_code: str, player_id: str, player_token: str) -> None:
+        room = self.rooms.get(normalize_code(room_code))
+        if room is None:
+            return
+        async with room.lock:
+            if self.rooms.get(room.room_code) is not room:
+                return
+            if not any(p.player_id == player_id for p in room.players):
+                return
+            player = self.authenticate_ws(room_code, player_id, player_token)
+            if not player.explicitly_left:
+                await self._leave(room, player)
 
     async def _leave(self, room: Room, player: RoomPlayer) -> None:
         ws = self._remove_socket(room, player.player_id)

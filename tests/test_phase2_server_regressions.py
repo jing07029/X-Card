@@ -61,6 +61,7 @@ class Socket:
 
     async def close(self, **kwargs):
         assert not self.room.lock.locked(), "Socket close under room.lock"
+        self.close_args = kwargs
         self.close_started.set()
         if self.stall_close:
             await self.release.wait()
@@ -112,6 +113,8 @@ def test_failed_sends_broadcast_corrective_presence(failure):
             observer, target = [c["player_id"] for c in creds[:2]]
             await manager.attach_ws(room.room_code, observer, watcher)
             await manager.attach_ws(room.room_code, target, failed)
+            await asyncio.wait_for(failed.close_started.wait(), 1)
+            assert failed.close_args == {"code": 1011, "message": b"send_failed"}
             online = await watcher.next("room_state", lambda m: m["state"]["players"][1]["connected"])
             assert online["state"]["players"][1]["connected"]
             await watcher.next("room_state", lambda m: not m["state"]["players"][1]["connected"])

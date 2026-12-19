@@ -287,6 +287,15 @@ async def join_room(request: web.Request) -> web.Response:
     return web.json_response(await request.app[ROOMS].join_room(request.match_info["room_code"], **data))
 
 
+async def leave_room(request: web.Request) -> web.Response:
+    fields = {"player_id", "player_token"}
+    data = await object_body(request, fields)
+    if not all(isinstance(data.get(key), str) and data[key] for key in fields):
+        raise ValueError("player_id and player_token are required")
+    await request.app[ROOMS].leave_room(request.match_info["room_code"], **data)
+    return web.json_response({"left": True})
+
+
 async def get_room(request: web.Request) -> web.Response:
     return web.json_response(request.app[ROOMS].get_room_public(request.match_info["room_code"]))
 
@@ -428,6 +437,7 @@ def register_routes(app: web.Application) -> None:
         web.post("/api/v1/community/rules/{rule_id}/download", download_rule),
         web.get("/api/v1/rooms", list_rooms), web.post("/api/v1/rooms", create_room),
         web.post("/api/v1/rooms/{room_code}/join", join_room),
+        web.post("/api/v1/rooms/{room_code}/leave", leave_room),
         web.get("/api/v1/rooms/{room_code}", get_room),
         web.get("/ws/rooms/{room_code}", websocket),
         web.get("/uploads/card_faces/{pack_id}/{filename}", uploaded_file),

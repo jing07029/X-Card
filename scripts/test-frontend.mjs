@@ -130,6 +130,15 @@ export async function runFrontendRegressions(root) {
     assert.equal(sent.length, readyState === 1 ? 1 : 0);
     if (readyState !== 1) assert.equal(closed, true);
   }
+  for (const code of [1000, 4409, 1011]) {
+    const socket = new RoomSocket(session);
+    let retries = 0;
+    socket.retry = () => retries++;
+    await socket.connect();
+    socket.ws.onclose({code});
+    assert.equal(socket.stopped, code !== 1011);
+    assert.equal(retries, code === 1011 ? 1 : 0);
+  }
   const failedSocket = new RoomSocket(session);
   failedSocket.ws = {readyState:1, send() { throw new Error('offline'); }, close() {}};
   failedSocket.leave();
@@ -223,6 +232,9 @@ export async function runFrontendRegressions(root) {
   tableRoot.querySelectorAll('input').find(input => input.dataset.focus === 'action-input').focus();
   snapshot.action_log.push({action:'draw'}); table.render();
   assert.equal(document.activeElement.dataset.focus, 'action-input'); assert.equal(table.selected.has('one'), true);
+  table.smartNotice='old'; snapshot.match_id='next'; table.render();
+  assert.equal(table.selected.size,0); assert.equal(table.smartNotice,'');
+  table.selected.add('one');
   snapshot.action_log.push({action:'deal'}); table.render(); assert.equal(table.selected.size, 0);
   table.selected.add('one'); snapshot.phase = 'finished'; table.render(); snapshot.phase = 'playing'; table.render();
   assert.equal(table.selected.size, 0);

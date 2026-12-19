@@ -59,8 +59,8 @@ export class TableView {
     const sameRoomAndPhase = this.roomCode === state?.room_code && this.prevPhase === state?.phase;
     if(this.roomCode !== state?.room_code) {this.smartNotice='';this.selected.clear(); this.chat.clear(); this.events = []; this.chatDraft = ''; this.roomCode = state?.room_code; this.round = null;}
     if(state) {
-      const round = {phase:state.phase,deals:state.action_log.filter(action=>action.action === 'deal').length,actions:state.action_log.length};
-      if (this.round && (round.deals !== this.round.deals || round.actions < this.round.actions || ['bidding','playing'].includes(round.phase) && !['bidding','playing'].includes(this.round.phase))) {this.selected.clear();this.smartNotice='';}
+      const round = {matchId:state.match_id,phase:state.phase,deals:state.action_log.filter(action=>action.action === 'deal').length,actions:state.action_log.length};
+      if (this.round && (round.matchId !== this.round.matchId || round.phase !== this.round.phase || round.deals !== this.round.deals || round.actions < this.round.actions)) {this.selected.clear();this.smartNotice='';}
       this.round = round;
       for(const m of state.chat_history) this.chat.set(m.id,m); this.trimChat(); const mine = state.players.find(p=>p.player_id === this.app.state.session?.playerId); const ids = new Set(mine?.hand?.map(c=>c.id)); this.selected = new Set([...this.selected].filter(id=>ids.has(id))); }
     const previous=this.previousState;
