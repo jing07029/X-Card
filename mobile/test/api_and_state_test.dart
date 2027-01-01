@@ -229,7 +229,7 @@ void main() {
       };
       await sent.future;
       app.leaveRoom();
-      await app.connectToServer('https://example.org');
+      await app.connectToServer('http://192.168.1.200:8000');
       pending.complete(response(server.seat()));
       await entry;
       await Future<void>.delayed(Duration.zero);
@@ -263,7 +263,7 @@ void main() {
       app.updateProfile({}), app.uploadAvatar([1], 'x.png'),
       app.deleteAvatar(), app.publishRule({}),
     ];
-    await app.connectToServer('https://example.org');
+    await app.connectToServer('http://192.168.1.200:8000');
     final count = server.requests.length;
     gate.complete(response(server.profile('old')));
     await Future.wait(operations.map((f) => expectLater(f, throwsStateError)));
@@ -612,7 +612,7 @@ void main() {
       expect(app.rules, hasLength(52));
       expect(app.rules.first.id, 'official1');
       expect(app.openRooms.single.roomCode, 'DEMO');
-      await app.connectToServer('https://example.org');
+      await app.connectToServer('http://192.168.1.200:8000');
       expect(app.profileAuth!.profileId, 'p2');
       await app.connectToServer(base);
       expect(app.profileAuth!.profileToken, 't1');

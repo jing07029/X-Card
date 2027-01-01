@@ -17,7 +17,7 @@ A customizable multiplayer card platform for localhost and LAN play. All three p
 - **个人主页（Player Home）**：自定义头像自动居中裁剪为 **256×256 WebP**，支持 6 款扑克牌预设头像、简介、称号和常用卡面包。自动累计对局 / 胜场 / 胜率，展示最近 **20 场**战绩及发布规则数；点击对手头像或昵称即可查看个人名片。浏览器持有 `X-Profile-Token` 身份凭证，`localStorage` 仅用于可选持久化，禁用存储时本页会话仍可使用；关闭页面后未持久化的身份可能无法找回。凭证失效时主页提供「重置并重建本机牌桌档案」：创建全新身份，**不继承旧档案战绩 / 统计，保留当前房间凭证**。头像或战绩刷新、保存失败均保留未保存的表单草稿，可点击「还原修改」恢复。
 - **全球 / 异地联机**：支持 `--tunnel auto|cloudflared|localhost.run`、`--public-url` 与 `--trust-proxy`，显示隧道启动 / 运行 / 失败状态、提供方及错误；启动期间自动刷新，复制邀请链接前再次获取最新信息，优先使用 `public_url`。自动过滤 Clash/TUN **`198.18.0.0/15`** 和 APIPA **`169.254.0.0/16`** 虚拟网卡地址，同时单列 Tailscale / ZeroTier 异地组网 URL。
 - **3D 实体纸牌**：升级立体厚度、阴影与亚麻纹理（linen finish），所有 **15 种牌面**的角标点数、花色与大小王标识均保留无遮挡区域；出牌动画预留边缘空间，保护卡角与阴影。
-- **原生安卓客户端（Flutter）**：位于 [`mobile/`](mobile/)，与网页端共享同一套 `/api/v1` + `/ws/rooms/{room_code}` 协议，支持电脑浏览器与安卓真机无缝同桌联机。保持一致的二次元偏简约风格、两对角 + 5 段丝滑淡化全铺满卡面（含内置「Gemini 星空猫娘」）、原生触控横滑智能选牌与震动反馈、相册上传卡面与头像、人工摸牌与全员表决以及可自由切换的本机 / 局域网 / 公网服务器地址。
+- **原生安卓客户端（Flutter）**：位于 [`mobile/`](mobile/)，与网页端共享同一套 `/api/v1` + `/ws/rooms/{room_code}` 协议，支持电脑浏览器与安卓真机无缝同桌联机。**纯局域网零配置联机**：电脑端内置 UDP `41975` 局域网广播发现，手机连同一 Wi-Fi 点开 App 即可自动发现并连接电脑主机（无需手输 IP），首页首屏直接输入 4–8 位房间号秒入座。保持一致的二次元偏简约风格、两对角 + 5 段丝滑淡化全铺满卡面（含内置「Gemini 星空猫娘」）、原生触控横滑智能选牌与震动反馈、相册上传卡面与头像、人工摸牌与全员表决。
 
 ### English
 
@@ -30,7 +30,7 @@ A customizable multiplayer card platform for localhost and LAN play. All three p
 - **Player Home (个人主页)**: upload an avatar automatically cropped to **256×256 WebP**, choose among **6 poker presets**, and edit a bio, title and favorite pack. Automatic match statistics include games, wins, win rate and the most recent **20 matches**, alongside published-rule counts. Click an opponent's avatar or nickname for their profile card. The browser holds the `X-Profile-Token` identity; `localStorage` provides optional persistence, with an in-memory fallback when storage is blocked. An unpersisted identity may be lost when the page closes. Authentication failures expose a one-click identity reset: it creates a **new identity without transferring the old statistics**, while **preserving active room credentials**. Unsaved form edits survive avatar/stat refreshes and failed saves; “还原修改” restores saved values.
 - **Global / remote access**: use `--tunnel auto|cloudflared|localhost.run`, `--public-url` and `--trust-proxy`. The network panel displays live tunnel startup, running and failure states, provider and actionable errors. It polls during startup and refreshes before copying an invite, preferring `public_url`. Clash/TUN **`198.18.0.0/15`** and APIPA **`169.254.0.0/16`** virtual interfaces are filtered automatically; Tailscale / ZeroTier mesh URLs are listed separately.
 - **3D physical playing cards**: depth, shadows and linen-finish surfaces give cards a physical appearance. Protected corner indices, suits and joker labels remain unobstructed across all **15 card kinds**, and entry animations reserve space for card corners and shadows.
-- **Native Android Client (Flutter)**: lives in [`mobile/`](mobile/) and connects directly to `/api/v1` and `/ws/rooms/{room_code}` for seamless cross-play between desktop browsers and Android phones. Features the same Anime Minimalist light aesthetic, 2-corner + 5-stop silky-fade full-bleed card art (including built-in “Gemini 星空猫娘”), native horizontal touch drag-select with haptics, gallery uploads for card faces & avatars, manual draw & unanimous voting, and an in-app server switcher (USB / LAN / public tunnel).
+- **Native Android Client (Flutter)**: lives in [`mobile/`](mobile/) and connects directly to `/api/v1` and `/ws/rooms/{room_code}` for seamless cross-play between desktop browsers and Android phones. **Zero-config LAN play**: the server responds to UDP `41975` LAN discovery probes so phones on the same Wi-Fi auto-connect on launch without typing any IP and jump straight into a table by entering a 4–8 character room code. Features the same Anime Minimalist light aesthetic, 2-corner + 5-stop silky-fade full-bleed card art (including built-in “Gemini 星空猫娘”), native horizontal touch drag-select with haptics, gallery uploads for card faces & avatars, and manual draw & unanimous voting.
 
 ## 快速开始 / Quick start
 
@@ -53,6 +53,9 @@ python run.py --host 127.0.0.1 --port 8000
 
 # 局域网共享，可更换端口 / LAN sharing with a custom port
 python run.py --host 0.0.0.0 --port 8080
+
+# 如需关闭 UDP 41975 局域网自动发现广播 / Disable UDP 41975 LAN auto-discovery
+python run.py --no-discovery
 ```
 
 **局域网联机**：所有设备连接同一局域网，允许 Python 通过系统防火墙的专用网络访问。房主启动服务并创建房间，将终端打印的局域网地址（如 `http://192.168.1.10:8000`）和房间号分享给其他玩家；其他设备打开该地址并输入同一房间号。使用自定义端口时分享对应端口的地址。
@@ -94,10 +97,9 @@ flutter build apk --debug
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-**三种联机连接方式（可在 App 顶部「切换服务器」中随时切换）**：
-1. **Wi-Fi 同局域网直连（推荐日常游玩）**：手机与电脑连同一 Wi-Fi，在 App 中填入服务端终端打印的局域网地址（如 `http://192.168.1.104:8000`）。
-2. **USB 有线直连调试**：连接 USB 后执行 `adb reverse tcp:8000 tcp:8000`，App 默认地址 `http://127.0.0.1:8000` 即可直连电脑服务端。
-3. **公网 / 异地联机**：电脑端以 `python run.py --tunnel auto` 启动，将生成的 `https://...` 公网地址粘贴到 App 服务器设置中，任意网络下都能与朋友跨端联机。
+**纯局域网零配置游玩方式（类似手游体验）**：
+1. **Wi-Fi 同局域网自动连接（推荐）**：电脑运行 `python run.py`（自动开启 UDP `41975` 局域网发现广播），手机连同一 Wi-Fi 后直接点开 X-Card，顶部亮起绿色「局域网」即自动连上电脑主机；首屏输入 4–8 位房间号点「立即加入房间」即可入座（若局域网多台电脑开房，会自动定位对应房间所在主机）。
+2. **备用手动局域网地址 / USB 调试**：若路由器开启了 AP 隔离导致广播受限，可点击顶部「局域网」状态条展开「高级：手动填写局域网 IP（备用）」填入 `http://192.168.x.x:8000`；或 USB 调试时执行 `adb reverse tcp:8000 tcp:8000`。安卓客户端默认严格限制仅允许局域网 / 本机地址联机。
 
 ## 测试 / Tests
 

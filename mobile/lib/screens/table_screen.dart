@@ -12,7 +12,6 @@ import '../theme/xcard_theme.dart';
 import '../widgets/countdown_ring.dart';
 import '../widgets/player_avatar.dart';
 import '../widgets/playing_card.dart';
-import '../widgets/server_bar.dart';
 
 const _phaseLabels = {
   'lobby': '等待入座',
@@ -39,6 +38,7 @@ class TableScreen extends StatefulWidget {
   final XCardAppState appState;
   final bool connectingServer;
   final String? serverError;
+  final Future<bool?> Function()? onAutoDiscoverLan;
   final VoidCallback onOpenServerSwitcher;
 
   const TableScreen({
@@ -46,6 +46,7 @@ class TableScreen extends StatefulWidget {
     required this.appState,
     required this.connectingServer,
     this.serverError,
+    this.onAutoDiscoverLan,
     required this.onOpenServerSwitcher,
   });
 
@@ -167,9 +168,14 @@ class _TableScreenState extends State<TableScreen> {
     if (_refreshingRooms) return;
     setState(() => _refreshingRooms = true);
     try {
-      await app.refreshRooms();
+      if (app.serverInfo == null) {
+        final discover = widget.onAutoDiscoverLan ?? app.autoConnectLan;
+        await discover();
+      } else {
+        await app.refreshRooms();
+      }
     } on Object catch (e) {
-      _showSnack('刷新牌桌失败：$e', isError: true);
+      _showSnack('刷新局域网牌桌失败：$e', isError: true);
     } finally {
       if (mounted) setState(() => _refreshingRooms = false);
     }
@@ -182,10 +188,9 @@ class _TableScreenState extends State<TableScreen> {
 
   String _inviteUrl(String roomCode) {
     final info = app.serverInfo;
-    final origin = info?.publicUrl ??
-        (info != null && info.lanUrls.isNotEmpty
-            ? info.lanUrls.first
-            : app.serverUrl);
+    final origin = (info != null && info.lanUrls.isNotEmpty)
+        ? info.lanUrls.first
+        : app.serverUrl;
     final base = origin.endsWith('/') ? origin.substring(0, origin.length - 1) : origin;
     return '$base/?room=$roomCode';
   }
@@ -291,21 +296,14 @@ class _TableScreenState extends State<TableScreen> {
         : (app.rules.where((r) => r.id == 'doudizhu').firstOrNull?.id ??
               app.rules.firstOrNull?.id);
     final saved = app.savedSession;
+    final online = app.serverInfo != null && widget.serverError == null;
 
     return RefreshIndicator(
       onRefresh: _refreshRooms,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
         children: [
-          ServerConnectionBar(
-            appState: app,
-            connecting: widget.connectingServer,
-            lastError: widget.serverError,
-            onOpenSwitcher: widget.onOpenServerSwitcher,
-          ),
-          const SizedBox(height: 12),
-
-          // Anime Minimalist Hero Card
+          // Anime Minimalist Mobile-Game Hero Card (no raw IP clutter!)
           XCardPanel(
             gradient: XCardColors.arenaGradient,
             borderRadius: 20,
@@ -316,7 +314,7 @@ class _TableScreenState extends State<TableScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const XCardEyebrow('X-CARD · OPEN TABLE'),
+                      const XCardEyebrow('X-CARD · LAN PARTY'),
                       const SizedBox(height: 6),
                       const Text(
                         '好朋友，来一局。',
@@ -329,7 +327,7 @@ class _TableScreenState extends State<TableScreen> {
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        '2–4 人实时联机 · 全铺满自定卡面 · 斗地主 / 人工摸牌表决',
+                        '同 Wi-Fi 自动连接 · 输房间号秒入座 · 2–4 人自定义卡牌',
                         style: TextStyle(
                           fontSize: 12,
                           color: XCardColors.secondary,
@@ -340,15 +338,32 @@ class _TableScreenState extends State<TableScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: [
+                          InkWell(
+                            onTap: widget.onOpenServerSwitcher,
+                            borderRadius: BorderRadius.circular(20),
+                            child: XCardBadge(
+                              widget.connectingServer
+                                  ? '正在搜寻局域网…'
+                                  : online
+                                  ? '局域网已就绪'
+                                  : '未发现主机',
+                              tone: widget.connectingServer
+                                  ? XBadgeTone.gold
+                                  : online
+                                  ? XBadgeTone.success
+                                  : XBadgeTone.danger,
+                              icon: widget.connectingServer
+                                  ? Icons.radar_rounded
+                                  : online
+                                  ? Icons.wifi_rounded
+                                  : Icons.wifi_off_rounded,
+                              compact: true,
+                            ),
+                          ),
                           XCardBadge(
                             equippedPack?.name ?? '基础卡面',
                             tone: XBadgeTone.gold,
                             icon: Icons.auto_awesome_rounded,
-                            compact: true,
-                          ),
-                          XCardBadge(
-                            '${app.openRooms.length} 个开放牌桌',
-                            tone: XBadgeTone.accent,
                             compact: true,
                           ),
                         ],
@@ -408,6 +423,64 @@ class _TableScreenState extends State<TableScreen> {
             ),
           ),
 
+          // Gentle LAN retry card ONLY when not yet connected
+          if (!online && !widget.connectingServer) ...[
+            const SizedBox(height: 12),
+            XCardPanel(
+              color: XCardColors.cream,
+              borderColor: XCardColors.goldBorder,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.wifi_find_rounded,
+                        color: XCardColors.amber,
+                        size: 19,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '请确认电脑与手机连同一 Wi-Fi，且电脑已开启 X-Card',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: XCardColors.amber,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: XPrimaryButton(
+                          label: '重新搜索局域网',
+                          icon: Icons.radar_rounded,
+                          compact: true,
+                          expand: true,
+                          onPressed: () {
+                            final discover =
+                                widget.onAutoDiscoverLan ?? app.autoConnectLan;
+                            discover();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: widget.onOpenServerSwitcher,
+                        child: const Text('手动设置'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           // Resume Saved Session Banner
           if (saved != null) ...[
             const SizedBox(height: 12),
@@ -462,6 +535,71 @@ class _TableScreenState extends State<TableScreen> {
               ),
             ),
           ],
+
+          const SizedBox(height: 12),
+
+          // HERO #1: Direct Room Code Entry (Mobile-Game Style, Above the Fold!)
+          XCardPanel(
+            borderColor: const Color(0xFFBAC8FA),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const XCardEyebrow('QUICK JOIN · 输入房间号直接开玩'),
+                const SizedBox(height: 6),
+                const Text(
+                  '输入房间号进入牌桌',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: XCardColors.text,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _joinCodeController,
+                  maxLength: 8,
+                  textAlign: TextAlign.center,
+                  textCapitalization: TextCapitalization.characters,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 4,
+                    color: XCardColors.accent,
+                  ),
+                  decoration: const InputDecoration(
+                    hintText: '输入 4–8 位房间号',
+                    hintStyle: TextStyle(
+                      fontSize: 15,
+                      letterSpacing: 1,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    counterText: '',
+                  ),
+                  onChanged: (v) {
+                    final upper = v.toUpperCase();
+                    if (upper != v) {
+                      _joinCodeController.value = TextEditingValue(
+                        text: upper,
+                        selection: TextSelection.collapsed(
+                          offset: upper.length,
+                        ),
+                      );
+                    }
+                  },
+                  onSubmitted: (_) => _submitJoin(),
+                ),
+                const SizedBox(height: 12),
+                XPrimaryButton(
+                  label: '立即加入房间',
+                  icon: Icons.login_rounded,
+                  expand: true,
+                  loading: _submitting,
+                  onPressed: _submitJoin,
+                ),
+              ],
+            ),
+          ),
 
           const SizedBox(height: 12),
 
@@ -550,16 +688,16 @@ class _TableScreenState extends State<TableScreen> {
 
           const SizedBox(height: 12),
 
-          // Create Room Card
+          // HERO #2: Create Room Card
           XCardPanel(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const XCardEyebrow('01 / HOST · 创建牌桌'),
+                const XCardEyebrow('HOST TABLE · 创建局域网房间'),
                 const SizedBox(height: 6),
                 const Text(
-                  '创建联机房间',
+                  '开一局新牌桌',
                   style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w700,
@@ -617,7 +755,17 @@ class _TableScreenState extends State<TableScreen> {
                       'rule_id': ?effectiveRuleId,
                       if (code.isNotEmpty) 'room_code': code,
                     };
-                    _runGuarded(() => app.createRoom(options));
+                    _runGuarded(() async {
+                      if (app.serverInfo == null) {
+                        final discover =
+                            widget.onAutoDiscoverLan ?? app.autoConnectLan;
+                        final ok = await discover();
+                        if (ok != true) {
+                          throw StateError('未发现同一 Wi-Fi 下的电脑主机，请先在电脑启动 X-Card');
+                        }
+                      }
+                      await app.createRoom(options);
+                    });
                   },
                 ),
               ],
@@ -626,69 +774,7 @@ class _TableScreenState extends State<TableScreen> {
 
           const SizedBox(height: 12),
 
-          // Join Room Card
-          XCardPanel(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const XCardEyebrow('02 / JOIN · 加入牌桌'),
-                const SizedBox(height: 6),
-                const Text(
-                  '输入房间号进入',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: XCardColors.text,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _joinCodeController,
-                        maxLength: 8,
-                        textCapitalization: TextCapitalization.characters,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 3,
-                        ),
-                        decoration: const InputDecoration(
-                          hintText: '例如 XC2026',
-                          counterText: '',
-                        ),
-                        onChanged: (v) {
-                          final upper = v.toUpperCase();
-                          if (upper != v) {
-                            _joinCodeController.value = TextEditingValue(
-                              text: upper,
-                              selection: TextSelection.collapsed(
-                                offset: upper.length,
-                              ),
-                            );
-                          }
-                        },
-                        onSubmitted: (_) => _submitJoin(),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    XPrimaryButton(
-                      label: '加入',
-                      icon: Icons.arrow_forward_rounded,
-                      loading: _submitting,
-                      onPressed: _submitJoin,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 12),
-
-          // Open Rooms List
+          // Open LAN Rooms List
           XCardPanel(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -700,10 +786,10 @@ class _TableScreenState extends State<TableScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          XCardEyebrow('OPEN TABLES'),
+                          XCardEyebrow('OPEN LAN TABLES'),
                           SizedBox(height: 4),
                           Text(
-                            '正在等人的牌桌',
+                            '当前 Wi-Fi 开放的牌桌',
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w700,
@@ -836,7 +922,7 @@ class _TableScreenState extends State<TableScreen> {
       _showSnack('请输入 4–8 位房间号', isError: true);
       return;
     }
-    _runGuarded(() => app.joinRoom(code));
+    _runGuarded(() => app.quickJoinByCode(code));
   }
 
   // ===========================================================================
@@ -950,13 +1036,9 @@ class _TableScreenState extends State<TableScreen> {
                   ),
                   OutlinedButton.icon(
                     onPressed: () =>
-                        _copyText(_inviteUrl(room.roomCode), '邀请链接'),
+                        _copyText(_inviteUrl(room.roomCode), '局域网链接'),
                     icon: const Icon(Icons.link_rounded, size: 15),
-                    label: Text(
-                      app.serverInfo?.publicUrl != null
-                          ? '复制公网邀请'
-                          : '复制邀请链接',
-                    ),
+                    label: const Text('复制局域网链接'),
                   ),
                   TextButton.icon(
                     onPressed: _confirmLeaveRoom,

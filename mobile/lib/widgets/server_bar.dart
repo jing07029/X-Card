@@ -1,146 +1,46 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 
 import '../services/app_state.dart';
+import '../services/lan_discovery.dart';
 import '../theme/xcard_theme.dart';
 
-/// Compact server status bar on the Entry screen & accessible from header.
-class ServerConnectionBar extends StatelessWidget {
-  final XCardAppState appState;
-  final bool connecting;
-  final String? lastError;
-  final VoidCallback onOpenSwitcher;
-
-  const ServerConnectionBar({
-    super.key,
-    required this.appState,
-    required this.connecting,
-    this.lastError,
-    required this.onOpenSwitcher,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final info = appState.serverInfo;
-    final online = info != null && lastError == null;
-    final statusColor = connecting
-        ? XCardColors.gold
-        : online
-        ? XCardColors.mint
-        : XCardColors.coral;
-
-    return InkWell(
-      onTap: onOpenSwitcher,
-      borderRadius: BorderRadius.circular(14),
-      child: XCardPanel(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        borderRadius: 14,
-        borderColor: online ? XCardColors.line : XCardColors.dangerBorder,
-        child: Row(
-          children: [
-            Container(
-              width: 9,
-              height: 9,
-              decoration: BoxDecoration(
-                color: statusColor,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: statusColor.withValues(alpha: 0.45),
-                    blurRadius: 6,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          appState.serverUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: XCardColors.text,
-                          ),
-                        ),
-                      ),
-                      if (info?.publicUrl != null) ...[
-                        const SizedBox(width: 6),
-                        const XCardBadge(
-                          '公网隧道',
-                          tone: XBadgeTone.success,
-                          compact: true,
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    connecting
-                        ? '正在连接服务器...'
-                        : online
-                        ? (info.lanUrls.isNotEmpty
-                              ? '已连接 · 局域网 ${info.lanUrls.first}'
-                              : '已连接 · 可自由联机')
-                        : (lastError ?? '未连接，点此切换本机/局域网/公网地址'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: online ? XCardColors.muted : XCardColors.danger,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            const XCardBadge('切换服务器', tone: XBadgeTone.accent, compact: true),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Modal bottom sheet for switching server origin, testing `/api/v1/health`,
-/// and inspecting `public_url` / `lan_urls` / `virtual_nics_filtered`.
-Future<void> showServerSwitcherSheet(
+/// Opens the LAN Host Discovery & Advanced Manual IP modal sheet.
+/// Kept hidden behind the subtle AppBar status pill so casual players never
+/// need to think about IP addresses or ports.
+Future<void> showLanConnectionSheet(
   BuildContext context,
   XCardAppState appState, {
-  Future<void> Function(String url)? onConnect,
+  required Future<bool?> Function() onAutoDiscover,
+  required Future<void> Function(String url) onManualConnect,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _ServerSwitcherSheet(
+    builder: (_) => _LanConnectionSheet(
       appState: appState,
-      onConnect: onConnect,
+      onAutoDiscover: onAutoDiscover,
+      onManualConnect: onManualConnect,
     ),
   );
 }
 
-class _ServerSwitcherSheet extends StatefulWidget {
+class _LanConnectionSheet extends StatefulWidget {
   final XCardAppState appState;
-  final Future<void> Function(String url)? onConnect;
+  final Future<bool?> Function() onAutoDiscover;
+  final Future<void> Function(String url) onManualConnect;
 
-  const _ServerSwitcherSheet({
+  const _LanConnectionSheet({
     required this.appState,
-    this.onConnect,
+    required this.onAutoDiscover,
+    required this.onManualConnect,
   });
 
   @override
-  State<_ServerSwitcherSheet> createState() => _ServerSwitcherSheetState();
+  State<_LanConnectionSheet> createState() => _LanConnectionSheetState();
 }
 
-class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
+class _LanConnectionSheetState extends State<_LanConnectionSheet> {
   late final TextEditingController _controller;
   bool _testing = false;
   String? _statusMessage;
@@ -158,9 +58,46 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
     super.dispose();
   }
 
-  Future<void> _connect(String url) async {
+  bool get _isBusy =>
+      _testing ||
+      widget.appState.discoveringLan ||
+      widget.appState.connectingServer;
+
+  Future<void> _scanLan() async {
+    if (_isBusy) return;
+    setState(() {
+      _testing = true;
+      _statusMessage = null;
+      _isError = false;
+    });
+    final ok = await widget.onAutoDiscover();
+    if (!mounted) return;
+    _controller.text = widget.appState.serverUrl;
+    setState(() {
+      _testing = false;
+      if (ok == true) {
+        _statusMessage = '已自动连接局域网主机：${widget.appState.serverUrl}';
+        _isError = false;
+      } else if (ok == false) {
+        _statusMessage =
+            widget.appState.lanDiscoveryError ??
+            '当前 Wi-Fi 下未发现运行中的 X-Card 主机';
+        _isError = true;
+      }
+    });
+  }
+
+  Future<void> _connectManual(String url) async {
+    if (_isBusy) return;
     final trimmed = url.trim();
     if (trimmed.isEmpty) return;
+    if (!isLanOrLocalUrl(trimmed)) {
+      setState(() {
+        _statusMessage = '仅支持局域网联机，请输入同一 Wi-Fi 下的局域网地址（如 http://192.168.1.x:8000）';
+        _isError = true;
+      });
+      return;
+    }
     _controller.text = trimmed;
     setState(() {
       _testing = true;
@@ -168,15 +105,11 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
       _isError = false;
     });
     try {
-      if (widget.onConnect != null) {
-        await widget.onConnect!(trimmed);
-      } else {
-        await widget.appState.connectToServer(trimmed);
-      }
+      await widget.onManualConnect(trimmed);
       if (!mounted) return;
       setState(() {
         _testing = false;
-        _statusMessage = '连接成功：$trimmed';
+        _statusMessage = '已连接：$trimmed';
         _isError = false;
       });
     } on Object catch (e) {
@@ -189,16 +122,6 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
     }
   }
 
-  void _copy(String text, String label) {
-    Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('已复制$label：$text'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
@@ -206,8 +129,12 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
     return ListenableBuilder(
       listenable: widget.appState,
       builder: (context, _) {
-        final info = widget.appState.serverInfo;
-        final inRoom = widget.appState.roomState != null;
+        final app = widget.appState;
+        final online = app.serverInfo != null;
+        final inRoom = app.roomState != null;
+        final discovered = app.discoveredServers;
+        final scanning = _isBusy;
+
         return Padding(
           padding: EdgeInsets.only(bottom: bottomInset),
           child: SafeArea(
@@ -215,7 +142,7 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
               margin: const EdgeInsets.all(12),
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
               constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+                maxHeight: MediaQuery.sizeOf(context).height * 0.82,
               ),
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -244,13 +171,13 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              XCardEyebrow('SERVER GATEWAY'),
+                              XCardEyebrow('LAN AUTO-CONNECT'),
                               SizedBox(height: 4),
                               Text(
-                                '联机服务器设置',
+                                '局域网联机状态',
                                 style: TextStyle(
                                   fontSize: 18,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w800,
                                   color: XCardColors.text,
                                 ),
                               ),
@@ -263,61 +190,99 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                     const Text(
-                      'USB 调试默认使用 http://127.0.0.1:8000（配合 adb reverse），同一 Wi-Fi 可直连电脑局域网 IP，公网联机请粘贴 --tunnel auto 生成的 https 地址。',
-                      style: TextStyle(fontSize: 12, color: XCardColors.secondary),
+                      '手机与电脑连入同一 Wi-Fi 后，打开 App 即可自动发现电脑主机，直接输入房间号进房，无需手填 IP。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: XCardColors.secondary,
+                      ),
                     ),
+                    const SizedBox(height: 12),
+
+                    // Current status box
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: online ? XCardColors.foam : XCardColors.cream,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: online
+                              ? XCardColors.mintBorder
+                              : XCardColors.goldBorder,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            online
+                                ? Icons.wifi_rounded
+                                : Icons.wifi_find_rounded,
+                            size: 18,
+                            color: online
+                                ? XCardColors.valid
+                                : XCardColors.amber,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  online ? '已连接局域网主机' : '尚未连接局域网主机',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: online
+                                        ? XCardColors.valid
+                                        : XCardColors.amber,
+                                  ),
+                                ),
+                                if (online)
+                                  Text(
+                                    app.serverUrl,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: XCardColors.secondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
                     if (inRoom) ...[
                       const SizedBox(height: 10),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: XCardColors.cream,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: XCardColors.goldBorder),
-                        ),
-                        child: const Text(
-                          '当前已在房间中，切换不同服务器前请先离开房间。',
-                          style: TextStyle(fontSize: 12, color: XCardColors.amber),
+                      const Text(
+                        '当前已在房间中，切换其他局域网主机前请先离开房间。',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: XCardColors.amber,
                         ),
                       ),
                     ],
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _controller,
-                      keyboardType: TextInputType.url,
-                      textInputAction: TextInputAction.go,
-                      onSubmitted: _connect,
-                      decoration: const InputDecoration(
-                        labelText: '服务器地址',
-                        hintText:
-                            'http://127.0.0.1:8000 或 https://xxx.trycloudflare.com',
-                        prefixIcon: Icon(Icons.dns_rounded, size: 19),
-                      ),
+
+                    const SizedBox(height: 12),
+                    XPrimaryButton(
+                      label: scanning ? '正在自动搜索同 Wi-Fi 主机…' : '自动搜索局域网主机',
+                      icon: Icons.radar_rounded,
+                      loading: scanning,
+                      expand: true,
+                      onPressed: scanning ? null : _scanLan,
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: XPrimaryButton(
-                            label: _testing ? '正在检测连接...' : '检测并连接',
-                            icon: Icons.bolt_rounded,
-                            loading: _testing,
-                            expand: true,
-                            onPressed: () => _connect(_controller.text),
-                          ),
-                        ),
-                      ],
-                    ),
+
                     if (_statusMessage != null) ...[
                       const SizedBox(height: 10),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: _isError ? XCardColors.blush : XCardColors.foam,
+                          color: _isError
+                              ? XCardColors.blush
+                              : XCardColors.foam,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: _isError
@@ -337,58 +302,11 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 16),
-                    const Text(
-                      '快捷 / 历史地址',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: XCardColors.secondary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: widget.appState.recentServerUrls.map((url) {
-                        final active = url == widget.appState.serverUrl;
-                        return ActionChip(
-                          avatar: Icon(
-                            active
-                                ? Icons.check_circle_rounded
-                                : Icons.history_rounded,
-                            size: 16,
-                            color:
-                                active ? XCardColors.accent : XCardColors.muted,
-                          ),
-                          label: Text(
-                            url,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color:
-                                  active ? XCardColors.accent : XCardColors.text,
-                              fontWeight: active
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                          backgroundColor:
-                              active ? XCardColors.ice : Colors.white,
-                          side: BorderSide(
-                            color: active
-                                ? XCardColors.sky
-                                : XCardColors.lineStrong,
-                          ),
-                          onPressed: _testing ? null : () => _connect(url),
-                        );
-                      }).toList(),
-                    ),
-                    if (info != null) ...[
-                      const SizedBox(height: 16),
-                      const Divider(),
-                      const SizedBox(height: 12),
+
+                    if (discovered.isNotEmpty) ...[
+                      const SizedBox(height: 14),
                       const Text(
-                        '当前服务器网络信息',
+                        '发现的局域网主机',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -396,38 +314,112 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      if (info.publicUrl != null)
-                        _NetworkUrlTile(
-                          badge: '公网隧道',
-                          tone: XBadgeTone.success,
-                          url: info.publicUrl!,
-                          onCopy: () => _copy(info.publicUrl!, '公网地址'),
-                        ),
-                      for (final lan in info.lanUrls)
-                        _NetworkUrlTile(
-                          badge: '局域网',
-                          tone: XBadgeTone.accent,
-                          url: lan,
-                          onCopy: () => _copy(lan, '局域网地址'),
-                        ),
-                      for (final mesh in info.vpnMeshUrls)
-                        _NetworkUrlTile(
-                          badge: '组网 VPN',
-                          tone: XBadgeTone.gold,
-                          url: mesh,
-                          onCopy: () => _copy(mesh, 'VPN 组网地址'),
-                        ),
-                      if (info.virtualNicsFiltered.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          '已自动过滤虚拟代理网卡：${info.virtualNicsFiltered.join(', ')}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: XCardColors.muted,
+                      for (final srv in discovered)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: srv.baseUrl == app.serverUrl
+                                ? XCardColors.ice
+                                : XCardColors.bg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: srv.baseUrl == app.serverUrl
+                                  ? XCardColors.sky
+                                  : XCardColors.line,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      srv.serverName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${srv.baseUrl} · ${srv.roomCount} 个房间',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: XCardColors.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              if (srv.baseUrl == app.serverUrl && online)
+                                const XCardBadge(
+                                  '当前',
+                                  tone: XBadgeTone.success,
+                                  compact: true,
+                                )
+                              else
+                                OutlinedButton(
+                                  onPressed: scanning || inRoom
+                                      ? null
+                                      : () => _connectManual(srv.baseUrl),
+                                  child: const Text('连接'),
+                                ),
+                            ],
                           ),
                         ),
-                      ],
                     ],
+
+                    const SizedBox(height: 8),
+                    // Advanced collapsible manual LAN IP fallback
+                    Theme(
+                      data: Theme.of(context).copyWith(
+                        dividerColor: Colors.transparent,
+                      ),
+                      child: ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text(
+                          '高级：手动填写局域网 IP（备用）',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: XCardColors.secondary,
+                          ),
+                        ),
+                        children: [
+                          TextField(
+                            controller: _controller,
+                            enabled: !scanning,
+                            keyboardType: TextInputType.url,
+                            textInputAction: TextInputAction.go,
+                            onSubmitted: scanning ? null : _connectManual,
+                            decoration: const InputDecoration(
+                              labelText: '局域网地址',
+                              hintText: '例如 http://192.168.1.104:8000',
+                              prefixIcon: Icon(Icons.lan_rounded, size: 18),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: scanning
+                                  ? null
+                                  : () => _connectManual(_controller.text),
+                              child: const Text('连接指定局域网地址'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -435,47 +427,6 @@ class _ServerSwitcherSheetState extends State<_ServerSwitcherSheet> {
           ),
         );
       },
-    );
-  }
-}
-
-class _NetworkUrlTile extends StatelessWidget {
-  final String badge;
-  final XBadgeTone tone;
-  final String url;
-  final VoidCallback onCopy;
-
-  const _NetworkUrlTile({
-    required this.badge,
-    required this.tone,
-    required this.url,
-    required this.onCopy,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        children: [
-          XCardBadge(badge, tone: tone, compact: true),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              url,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: XCardColors.text),
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: '复制',
-            onPressed: onCopy,
-            icon: const Icon(Icons.copy_rounded, size: 16),
-          ),
-        ],
-      ),
     );
   }
 }

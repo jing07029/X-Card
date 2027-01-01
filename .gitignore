@@ -11,6 +11,7 @@ data/
 Thumbs.db
 *.log
 mobile/build/
+mobile/android/build/
 mobile/.dart_tool/
 mobile/.flutter-plugins-dependencies
 mobile/android/.gradle/

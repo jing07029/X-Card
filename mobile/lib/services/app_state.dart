@@ -12,6 +12,7 @@ import '../models/profile_model.dart';
 import '../models/room_model.dart';
 import '../models/rule_model.dart';
 import 'api_client.dart';
+import 'lan_discovery.dart';
 import 'room_socket.dart';
 
 abstract interface class PreferencesStore {
@@ -41,10 +42,12 @@ class XCardAppState extends ChangeNotifier {
   final http.Client _client;
   final bool _ownsClient;
   final SocketConnector? connector;
+  final LanDiscoverer? lanDiscoverer;
   XCardAppState({
     PreferencesStore? preferences,
     http.Client? client,
     this.connector,
+    this.lanDiscoverer,
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        preferences = preferences ?? SharedPreferencesStore();
@@ -55,6 +58,11 @@ class XCardAppState extends ChangeNotifier {
   String serverUrl = _defaults.first;
   List<String> recentServerUrls = _defaults;
   ServerInfo? serverInfo;
+  List<DiscoveredLanServer> discoveredServers = [];
+  bool discoveringLan = false;
+  bool connectingServer = false;
+  String? serverError;
+  String? lanDiscoveryError;
   List<CardFacePack> packs = [];
   List<CommunityRuleEntry> rules = [];
   List<RoomSummary> openRooms = [];
@@ -132,7 +140,10 @@ class XCardAppState extends ChangeNotifier {
       final urls = <String>{};
       for (final url in recent.whereType<String>()) {
         try {
-          urls.add(normalizeBaseUrl(url));
+          final normalized = normalizeBaseUrl(url);
+          if (isLanOrLocalUrl(normalized)) {
+            urls.add(normalized);
+          }
         } on FormatException {
           continue;
         }
@@ -140,6 +151,9 @@ class XCardAppState extends ChangeNotifier {
       if (urls.isNotEmpty) {
         recentServerUrls = urls.toList();
         serverUrl = urls.first;
+      } else {
+        recentServerUrls = _defaults;
+        serverUrl = _defaults.first;
       }
     }
     final identity = await _read(_key);
@@ -185,13 +199,158 @@ class XCardAppState extends ChangeNotifier {
     }
   }
 
+  /// Automatically discovers X-Card servers on the same Wi-Fi LAN and connects.
+  /// Shares `_connectSeq` with manual `connectToServer` so newer operations
+  /// always supersede older scans cleanly.
+  /// Returns `true` if connected, `false` if no LAN host found, or `null` if
+  /// cancelled/superseded by a newer connection attempt.
+  Future<bool?> autoConnectLan({String? targetRoomCode}) async {
+    await initialize();
+    if (_disposed) return null;
+    final seq = ++_connectSeq;
+    discoveringLan = true;
+    connectingServer = true;
+    lanDiscoveryError = null;
+    serverError = null;
+    _notify();
+    try {
+      final discover = lanDiscoverer ??
+          ({
+            List<String> knownUrls = const [],
+            int httpPort = kDefaultHttpPort,
+            int discoveryPort = kLanDiscoveryPort,
+          }) => LanDiscoveryService.discover(
+            knownUrls: knownUrls,
+            httpPort: httpPort,
+            discoveryPort: discoveryPort,
+          );
+      final found = await discover(knownUrls: recentServerUrls);
+      if (_disposed || seq != _connectSeq) return null;
+      discoveredServers = found;
+      if (found.isEmpty) {
+        lanDiscoveryError = '未发现同一 Wi-Fi 下的电脑主机，请先在电脑运行 X-Card';
+        serverError = lanDiscoveryError;
+        discoveringLan = false;
+        connectingServer = false;
+        _notify();
+        return false;
+      }
+
+      DiscoveredLanServer chosen = found.first;
+      final normalizedCode = targetRoomCode?.trim().toUpperCase();
+      if (normalizedCode != null && normalizedCode.isNotEmpty) {
+        final match = found
+            .where((s) => s.rooms.contains(normalizedCode))
+            .firstOrNull;
+        if (match != null) chosen = match;
+      }
+
+      // If currently seated in a room on another server, do not force-switch.
+      if (roomState != null && chosen.baseUrl != serverUrl) {
+        discoveringLan = false;
+        connectingServer = false;
+        _notify();
+        return true;
+      }
+
+      final connected = await _connectInternal(chosen.baseUrl, seq);
+      if (_disposed || seq != _connectSeq) return null;
+      if (!connected) return null;
+      lanDiscoveryError = null;
+      serverError = null;
+      discoveringLan = false;
+      connectingServer = false;
+      _notify();
+      return true;
+    } on Object catch (e) {
+      if (!_disposed && seq == _connectSeq) {
+        lanDiscoveryError = e.toString();
+        serverError = lanDiscoveryError;
+        discoveringLan = false;
+        connectingServer = false;
+        _notify();
+        return false;
+      }
+      return null;
+    }
+  }
+
+  /// Mobile-game one-tap entry: validates room code, auto-discovers the LAN
+  /// host if not yet connected (or if the cached host went offline / doesn't
+  /// have that room), and joins the room seamlessly without asking for any IP.
+  Future<void> quickJoinByCode(String rawCode) async {
+    final code = rawCode.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z0-9]{4,8}$').hasMatch(code)) {
+      throw const FormatException('房间号需为 4–8 位字母或数字');
+    }
+    if (serverInfo == null) {
+      final res = await autoConnectLan(targetRoomCode: code);
+      if (res == null) return; // Superseded by a newer connect operation.
+      if (!res) {
+        throw const ApiException('未找到局域网主机，请确认电脑与手机在同一 Wi-Fi 且已启动 X-Card');
+      }
+    }
+    final activeSeq = _connectSeq;
+    final previousUrl = serverUrl;
+    try {
+      await joinRoom(code);
+    } on ApiException catch (e) {
+      if (e.code != 'room_not_found' ||
+          roomState != null ||
+          activeSeq != _connectSeq) {
+        rethrow;
+      }
+      // Room might be hosted on another computer on the same LAN — re-scan once.
+      final res = await autoConnectLan(targetRoomCode: code);
+      if (res != true || serverUrl == previousUrl) rethrow;
+      await joinRoom(code);
+    } on Object {
+      // Transport failure (cached LAN server went offline or changed IP):
+      // invalidate stale state, rediscover once, verify room exists, then join.
+      if (roomState != null || activeSeq != _connectSeq) rethrow;
+      serverInfo = null;
+      _notify();
+      final res = await autoConnectLan(targetRoomCode: code);
+      if (res != true) rethrow;
+      await joinRoom(code);
+    }
+  }
+
   Future<void> connectToServer(String url) async {
     await initialize();
     final target = normalizeBaseUrl(url);
+    if (!isLanOrLocalUrl(target)) {
+      throw const FormatException(
+        '仅支持局域网联机，请输入同一 Wi-Fi 下的局域网地址（如 http://192.168.1.x:8000）',
+      );
+    }
     if (roomState != null && target != serverUrl) {
       throw StateError('请先离开当前房间');
     }
     final seq = ++_connectSeq;
+    discoveringLan = false;
+    connectingServer = true;
+    serverError = null;
+    _notify();
+    try {
+      await _connectInternal(target, seq);
+      if (!_disposed && seq == _connectSeq) {
+        connectingServer = false;
+        serverError = null;
+        lanDiscoveryError = null;
+        _notify();
+      }
+    } on Object catch (e) {
+      if (!_disposed && seq == _connectSeq) {
+        connectingServer = false;
+        serverError = e.toString();
+        _notify();
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> _connectInternal(String target, int seq) async {
     final next = XCardApiClient(target, client: _client);
     try {
       if ((await next.health())['status'] != 'ok') {
@@ -203,14 +362,14 @@ class XCardAppState extends ChangeNotifier {
     }
     if (seq != _connectSeq || _disposed) {
       next.close();
-      return;
+      return false;
     }
     if (target != serverUrl) {
       // Switch the API and its credentials together, after the last await.
       final identity = await _read('xcard.$target');
       if (seq != _connectSeq || _disposed) {
         next.close();
-        return;
+        return false;
       }
       if (roomState != null) {
         next.close();
@@ -247,6 +406,7 @@ class XCardAppState extends ChangeNotifier {
       refreshRules(),
       ensureProfile().then<void>((_) {}),
     ]).whenComplete(_notify);
+    return !_disposed && seq == _connectSeq;
   }
 
   Future<void> refreshRules() async {
@@ -278,10 +438,21 @@ class XCardAppState extends ChangeNotifier {
   Future<void> refreshRooms() async {
     final source = _api;
     final gen = _serverGen;
-    final list = await source.listRooms();
-    if (_disposed || gen != _serverGen) return;
-    openRooms = list;
-    _notify();
+    try {
+      final list = await source.listRooms();
+      if (_disposed || gen != _serverGen) return;
+      openRooms = list;
+      _notify();
+    } on ApiException {
+      rethrow;
+    } on Object {
+      // Cached server became unreachable; clear stale serverInfo and rediscover.
+      if (_disposed || gen != _serverGen || roomState != null) rethrow;
+      serverInfo = null;
+      _notify();
+      final res = await autoConnectLan();
+      if (res == false) rethrow;
+    }
   }
 
   Future<void> refreshPacks() async {

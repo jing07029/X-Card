@@ -39,8 +39,6 @@ class _XCardAppState extends State<XCardApp> {
   StreamSubscription<String>? _toastSub;
 
   int _tabIndex = 0;
-  bool _connectingServer = false;
-  String? _serverError;
 
   @override
   void initState() {
@@ -56,33 +54,13 @@ class _XCardAppState extends State<XCardApp> {
     await _appState.initialize();
     if (!mounted) return;
     if (widget.autoConnect) {
-      await _connectTo(_appState.serverUrl);
+      await _autoDiscoverLan();
     }
   }
 
-  Future<void> _connectTo(String url, {bool rethrowError = false}) async {
-    if (!mounted) return;
-    setState(() {
-      _connectingServer = true;
-      _serverError = null;
-    });
-    try {
-      await _appState.connectToServer(url);
-      if (!mounted) return;
-      setState(() {
-        _connectingServer = false;
-        _serverError = null;
-      });
-    } on Object catch (e) {
-      if (mounted) {
-        setState(() {
-          _connectingServer = false;
-          _serverError = e.toString();
-        });
-      }
-      if (rethrowError) rethrow;
-    }
-  }
+  Future<bool?> _autoDiscoverLan() => _appState.autoConnectLan();
+
+  Future<void> _connectTo(String url) => _appState.connectToServer(url);
 
   void _onStateChanged() {
     if (mounted) setState(() {});
@@ -134,7 +112,8 @@ class _XCardAppState extends State<XCardApp> {
     final room = _appState.roomState;
     final inLiveMatch =
         _tabIndex == 0 && room != null && room.phase != 'lobby';
-    final online = _appState.serverInfo != null && _serverError == null;
+    final connecting = _appState.connectingServer || _appState.discoveringLan;
+    final online = _appState.serverInfo != null && _appState.serverError == null;
 
     return MaterialApp(
       title: 'X-Card',
@@ -217,26 +196,35 @@ class _XCardAppState extends State<XCardApp> {
                                 const SizedBox(width: 4),
                               ] else
                                 const Spacer(),
-                              // Server indicator button
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                tooltip: '切换联机服务器',
-                                onPressed: () => showServerSwitcherSheet(
+                              // Subtle LAN status pill (tap for LAN discovery / advanced settings)
+                              InkWell(
+                                onTap: () => showLanConnectionSheet(
                                   homeContext,
                                   _appState,
-                                  onConnect: (u) =>
-                                      _connectTo(u, rethrowError: true),
+                                  onAutoDiscover: _autoDiscoverLan,
+                                  onManualConnect: _connectTo,
                                 ),
-                                icon: Icon(
-                                  Icons.dns_rounded,
-                                  size: 20,
-                                  color: _connectingServer
-                                      ? XCardColors.gold
+                                borderRadius: BorderRadius.circular(20),
+                                child: XCardBadge(
+                                  connecting
+                                      ? '搜寻中'
                                       : online
-                                      ? XCardColors.mint
-                                      : XCardColors.coral,
+                                      ? '局域网'
+                                      : '未连接',
+                                  tone: connecting
+                                      ? XBadgeTone.gold
+                                      : online
+                                      ? XBadgeTone.success
+                                      : XBadgeTone.danger,
+                                  icon: connecting
+                                      ? Icons.radar_rounded
+                                      : online
+                                      ? Icons.wifi_rounded
+                                      : Icons.wifi_off_rounded,
+                                  compact: true,
                                 ),
                               ),
+                              const SizedBox(width: 6),
                               // Clickable Profile Avatar Pill (compact when room pill shown)
                               InkWell(
                                 onTap: () => setState(() => _tabIndex = 4),
@@ -305,12 +293,14 @@ class _XCardAppState extends State<XCardApp> {
                 children: [
                   TableScreen(
                     appState: _appState,
-                    connectingServer: _connectingServer,
-                    serverError: _serverError,
-                    onOpenServerSwitcher: () => showServerSwitcherSheet(
+                    connectingServer: connecting,
+                    serverError: _appState.serverError,
+                    onAutoDiscoverLan: _autoDiscoverLan,
+                    onOpenServerSwitcher: () => showLanConnectionSheet(
                       homeContext,
                       _appState,
-                      onConnect: (u) => _connectTo(u, rethrowError: true),
+                      onAutoDiscover: _autoDiscoverLan,
+                      onManualConnect: _connectTo,
                     ),
                   ),
                   CardStudioScreen(appState: _appState),

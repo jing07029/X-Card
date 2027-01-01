@@ -10,8 +10,9 @@ from pydantic import ValidationError
 
 from xcard.config import DB_PATH, PRESETS_DIR, SERVER_HOST, SERVER_PORT, STATIC_DIR, UPLOADS_DIR
 from xcard.server import api
-from xcard.server.rooms import RoomError, RoomManager
+from xcard.server.discovery import DISCOVERY_PORT, LanDiscoveryResponder
 from xcard.server.network import normalize_public_url, parse_trusted_proxies
+from xcard.server.rooms import RoomError, RoomManager
 from xcard.server.tunnel import TunnelManager
 from xcard.storage.database import Database, NotFoundError
 
@@ -96,6 +97,7 @@ async def database_context(app: web.Application):
 
 
 PRESETS = web.AppKey("presets_dir", Path)
+DISCOVERY = web.AppKey("lan_discovery", LanDiscoveryResponder | None)
 
 
 async def tunnel_context(app: web.Application):
@@ -107,9 +109,19 @@ async def tunnel_context(app: web.Application):
         await manager.stop()
 
 
+async def discovery_context(app: web.Application):
+    responder = app[DISCOVERY]
+    try:
+        await responder.start()
+        yield
+    finally:
+        await responder.stop()
+
+
 def create_app(*, db_path=None, uploads_dir=None, presets_dir=None, static_dir=None,
                host=SERVER_HOST, port=SERVER_PORT, public_url=None, tunnel=None,
-               trusted_proxies: set[str] | None = None, timer_scale=1.0) -> web.Application:
+               trusted_proxies: set[str] | None = None, timer_scale=1.0,
+               enable_discovery: bool = False, discovery_port: int = DISCOVERY_PORT) -> web.Application:
     """Build an app whose database connection is owned by cleanup_ctx.
 
     app[api.DB] exists immediately, but database operations require startup.
@@ -144,4 +156,11 @@ def create_app(*, db_path=None, uploads_dir=None, presets_dir=None, static_dir=N
     app.on_shutdown.append(shutdown)
     app.cleanup_ctx.append(database_context)
     app.cleanup_ctx.append(tunnel_context)
+    app[DISCOVERY] = None
+    if enable_discovery:
+        app[DISCOVERY] = LanDiscoveryResponder(
+            http_host=host, http_port=port, rooms_getter=app[api.ROOMS].list_rooms,
+            discovery_port=discovery_port,
+        )
+        app.cleanup_ctx.append(discovery_context)
     return app

@@ -6,8 +6,9 @@ import os
 from aiohttp import web
 
 from xcard.config import SERVER_HOST, SERVER_PORT
-from xcard.server.network import network_info, parse_trusted_proxies
 from xcard.server.app import SafeAccessLogger, create_app
+from xcard.server.discovery import DISCOVERY_PORT
+from xcard.server.network import network_info, parse_trusted_proxies
 
 
 def main() -> None:
@@ -20,6 +21,7 @@ def main() -> None:
                         help="Trust loopback proxies, or a comma-separated list of proxy IPs")
     parser.add_argument("--tunnel", choices=("off", "auto", "cloudflared", "localhost.run"),
                         default=os.environ.get("XCARD_TUNNEL", "off"))
+    parser.add_argument("--no-discovery", action="store_true", help="Disable LAN UDP auto-discovery")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
@@ -39,10 +41,13 @@ def main() -> None:
                 print(f"    {url}", flush=True)
     if info["public_url"]:
         print(f"  公网 / Public: {info['public_url']}", flush=True)
+    if not args.no_discovery:
+        print(f"  局域网自动发现 / LAN Discovery: UDP {DISCOVERY_PORT} (手机 App 打开自动连接，无需输入 IP)", flush=True)
     print(f"  Tunnel: {'off' if args.tunnel == 'off' else args.tunnel + ' (starting; URL will appear when ready)'}", flush=True)
     print("同一局域网的玩家可通过以上地址加入 / Share a LAN URL with other players", flush=True)
     web.run_app(create_app(host=args.host, port=args.port, public_url=args.public_url,
-                          tunnel=args.tunnel, trusted_proxies=trusted_proxies), host=args.host, port=args.port,
+                          tunnel=args.tunnel, trusted_proxies=trusted_proxies,
+                          enable_discovery=not args.no_discovery), host=args.host, port=args.port,
                 access_log_class=SafeAccessLogger)
 
 
